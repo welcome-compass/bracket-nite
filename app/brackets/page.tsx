@@ -19,6 +19,6 @@ export default async function Gallery(){
       </a>)}</div>:<div className="empty-state"><Flag size={27}/><div><h3>The first public bracket could be yours.</h3><p>Choose “Public” when you build a bracket and it will appear here.</p></div></div>}
       <p className="gallery-cta"><Link className="primary" href="/new">Make a bracket</Link></p>
     </main>
-    <footer className="footer"><Link href="/">Bracket Nite</Link><span>A few favorites. One champion.</span></footer>
+    <footer className="footer"><Link href="/">Bracket Nite</Link><span>A few favorites. One champion.</span><Link className="footer-note" href="/help">How it works</Link></footer>
   </div>;
 }

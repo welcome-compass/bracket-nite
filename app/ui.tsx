@@ -361,6 +361,6 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
     </main>}
     {reveal.length>0&&<Reveal matches={reveal} names={names} onDone={()=>setReveal([])}/>}
     {signingIn&&<SignIn onClose={()=>{joining.current=false;setSigningIn(false);}} onSignedIn={signedIn}/>}
-    <footer className="footer"><a href="/" onClick={event=>{event.preventDefault();router.push('/');}}>Bracket Nite</a><span>A few favorites. One champion.</span><a className="footer-note" href="/brackets">Browse public brackets</a></footer>
+    <footer className="footer"><a href="/" onClick={event=>{event.preventDefault();router.push('/');}}>Bracket Nite</a><span>A few favorites. One champion.</span><span className="footer-links"><a className="footer-note" href="/brackets">Browse public brackets</a><a className="footer-note" href="/help">How it works</a></span></footer>
   </div>;
 }
