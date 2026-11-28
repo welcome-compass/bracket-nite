@@ -1,5 +1,7 @@
 /** Pure bracket rules. No I/O, so the server, the browser and the tests share it. */
-export type Entry={id:string;name:string;watched:boolean;tag?:string};
+export type Entry={id:string;name:string;watched:boolean;tag?:string;image?:{url:string;page:string}};
+/** The fixed set of reactions a player can leave on a matchup. */
+export const REACTIONS=[{id:'tough',mark:'🔥',label:'Tough call'},{id:'robbed',mark:'😱',label:'Robbery'},{id:'easy',mark:'😂',label:'Too easy'},{id:'pain',mark:'💀',label:'This hurts'},{id:'love',mark:'❤️',label:'Love them both'}] as const;
 export type Counts=Record<string,number>;
 export type Match={id:string;round:number;index:number;a:string|null;b:string|null;winner:string|null;closed:boolean;bye:boolean;counts?:Counts;tiebreak?:boolean};
 export type Tournament={

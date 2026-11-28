@@ -1,8 +1,9 @@
 import {after} from 'next/server';
 import {readSession} from '@/lib/auth';
-import {aiReady,announce,captions,fitForPublic,tasteProfile} from '@/lib/ai';
+import {aiReady,announce,articleTitles,captions,fitForPublic,fitNote,tasteProfile} from '@/lib/ai';
+import {findPicture,findPictures} from '@/lib/wiki';
 import {announceProgress,hash,identify,pathOf,settle,slugFor,viewFor,roundCount,roundName} from '@/lib/brackets';
-import {championOf,close,closeRound,currentRound,deadline,fail,generate,ready,recapOf,validateEntries,validatePicks,predictionsOpen,verdicts,type Tournament} from '@/lib/engine';
+import {REACTIONS,championOf,close,closeRound,currentRound,deadline,fail,generate,ready,recapOf,validateEntries,validatePicks,predictionsOpen,verdicts,type Tournament} from '@/lib/engine';
 import {DbError,isUuid,store,type Visibility} from '@/lib/store';
 export const dynamic='force-dynamic';
 
@@ -77,7 +78,7 @@ export async function POST(req:Request){try{
   const t=row.data,id=row.id,host=account===row.owner,roundBefore=currentRound(t),statusBefore=t.status;
   const identity={account,secret:cookieSecret(req,id)};
   let save=true,setCookie:string|undefined,result:Record<string,unknown>={ok:true};
-  if(['setup','start','close','closeRound','watched','settings'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
+  if(['setup','start','close','closeRound','watched','settings','pictures'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
 
   if(body.action==='setup'){
    if(t.status!=='draft')fail('Entries are locked once play begins.');
@@ -93,6 +94,22 @@ export async function POST(req:Request){try{
    if('visibility' in body){row.visibility=visibilityOf(body.visibility);if(row.visibility==='public')await requirePublicFit(t);}
    if('hostNotify' in body)t.hostNotify=!!body.hostNotify;
    if('roundHours' in body&&t.mode==='group'&&t.status!=='complete'){t.roundHours=hours(body.roundHours);t.roundEnds=t.roundHours&&t.status==='active'?deadline(t.roundHours):null;}
+  }else if(body.action==='pictures'){
+   const entry=body.entry?t.entries.find(e=>e.id===body.entry):null;
+   if(body.entry&&!entry)fail('Entry not found.');
+   if(entry&&body.remove)delete entry.image;
+   else if(entry){
+    const picture=typeof body.query==='string'&&body.query.trim()?await findPicture(body.query.trim()):null;
+    if(!picture)fail('No picture found for that. Try different words.');
+    entry.image=picture;
+   }else if(body.clear)for(const e of t.entries)delete e.image;
+   else{
+    const kind=typeof body.kind==='string'?body.kind.trim().slice(0,40):'',missing=t.entries.filter(e=>!e.image);
+    const titles=await articleTitles(t.title,missing.map(({id,name})=>({id,name})));
+    const found=await findPictures(missing.map(e=>({id:e.id,terms:[titles[e.id],kind?`${e.name} ${kind}`:'',e.name].filter(Boolean)})));
+    for(const e of missing)if(found[e.id])e.image=found[e.id];
+    result={ok:true,found:Object.keys(found).length,missing:missing.length-Object.keys(found).length};
+   }
   }else if(body.action==='watched'){
    if(!t.watch)fail('Watched marks are disabled.');const entry=t.entries.find(e=>e.id===body.entry);if(!entry)fail('Entry not found.');entry.watched=!!body.watched;
   }else if(body.action==='close'){
@@ -112,7 +129,13 @@ export async function POST(req:Request){try{
     else{const secret=token();await s.join(id,{...player,hash:await hash(secret)});setCookie=cookie(id,secret,req);}
     await s.log({name:'join',tournament:id,actor:await actorOf(req,account),ref});
    }
-  }else if(['vote','predict','notify','profile'].includes(body.action)){
+  }else if(body.action==='unreact'){
+   // Players remove their own; the host may remove anyone's, joined or not.
+   save=false;
+   const target=host&&typeof body.participant==='string'&&isUuid(body.participant)?body.participant:(await identify(row,identity))?.id;
+   if(!target)return response({error:'Join with a nickname first.'},403);
+   await s.unreact(id,String(body.match),target);
+  }else if(['vote','predict','notify','profile','react'].includes(body.action)){
    save=false;
    const me=await identify(row,identity);if(!me)return response({error:'Join with a nickname first.'},403);
    if(body.action==='vote'){
@@ -122,6 +145,14 @@ export async function POST(req:Request){try{
    }else if(body.action==='predict'){
     if(!predictionsOpen(t))fail('Predictions are closed for this bracket.');
     await s.patchParticipant(me.id,{picks:validatePicks(t,body.picks)});
+   }else if(body.action==='react'){
+    const m=t.matches.find(x=>x.id===String(body.match));
+    if(t.mode!=='group'||!m||m.bye||!m.a||!m.b)fail('This matchup is not open for reactions.');
+    if(!REACTIONS.some(r=>r.id===body.kind))fail('Choose a reaction.');
+    const note=typeof body.note==='string'&&body.note.trim()?body.note.replace(/\s+/g,' ').trim():null;
+    if(note&&note.length>80)fail('Keep comments to 80 characters.');
+    if(note&&row.visibility==='public'&&!(aiReady()&&await fitNote(note)))fail(aiReady()?'That comment can’t be posted on a public bracket.':'Comments are off for this public bracket.');
+    await s.react(id,m.id,me.id,body.kind,note);
    }else if(body.action==='notify'){
     if(!me.account)fail('Sign in to get round emails.');
     await s.patchParticipant(me.id,{notify:!!body.on});

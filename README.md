@@ -38,7 +38,7 @@ npm run dev
 ```
 
 - `npm test` runs the bracket engine and session tests.
-- `npm run test:e2e` drives a running app over HTTP. Start it with `BN_STORE=memory SESSION_SECRET=e2e npm run dev` first; the memory store needs no Supabase.
+- `npm run test:e2e` drives a running app over HTTP. Start it with `BN_STORE=memory SESSION_SECRET=e2e BN_WIKI_API=http://localhost:3999 npm run dev` first; the memory store needs no Supabase.
 - `npm run lint`
 - `npm run build` is the production build.
 

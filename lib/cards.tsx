@@ -6,6 +6,7 @@ import { ImageResponse } from "next/og";
 import type { ReactElement, ReactNode } from "react";
 import { roundCount, roundName } from "@/lib/brackets";
 import { championOf, ready, seedOf, verdicts, type Match, type Recap, type Tournament } from "@/lib/engine";
+import { wikimediaUrl } from "@/lib/wiki";
 
 /** Share images, drawn from a bracket's own data in the scorecard style. No stored files. */
 const C = { navy: "#1d304e", blue: "#2859c5", gold: "#efbf50", ground: "#e9edf1", paper: "#fafbf9", ink: "#20324e", muted: "#59697e", line: "#c7d0dc", wash: "#fbf2d9", pale: "#d0dbec" };
@@ -19,6 +20,31 @@ export async function png(node: ReactElement, width: number, height: number) {
     headers: { "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=600" },
   });
 }
+
+export type Pics = Record<string, string>;
+/** Entry pictures inlined for the renderer. A slow, missing or odd image is skipped so a card never breaks. */
+export async function pictures(t: Tournament, ids: (string | null | undefined)[]): Promise<Pics> {
+  const out: Pics = {};
+  await Promise.all(t.entries.filter(e => e.image && ids.includes(e.id)).map(async e => {
+    try {
+      const url = wikimediaUrl(e.image!.url);
+      if (!url) return;
+      const response = await fetch(url, { headers: { "User-Agent": "BracketNite/1.0 (https://bracketnite.com)" }, signal: AbortSignal.timeout(2500) });
+      const type = response.headers.get("content-type")?.split(";")[0] || "";
+      if (!response.ok || !["image/jpeg", "image/png"].includes(type)) return;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length <= 3_000_000) out[e.id] = `data:${type};base64,${bytes.toString("base64")}`;
+    } catch { /* no picture on this card */ }
+  }));
+  return out;
+}
+/** The entries a link preview shows: the champion, or the matchup being played. */
+export function previewEntries(t: Tournament) {
+  const champion = championOf(t), live = t.matches.find(ready);
+  return champion ? [champion.id] : live ? [live.a, live.b] : [];
+}
+// eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- drawn into a PNG, not served as HTML
+const Pic = ({ src, size, gold }: { src: string; size: number; gold?: boolean }) => <img src={src} width={size} height={size} style={{ objectFit: "cover", borderRadius: 10, border: gold ? "3px solid #c6a24b" : `2px solid ${C.line}` }} />;
 
 const nameOf = (t: Tournament, id: string | null) => t.entries.find(e => e.id === id)?.name || "";
 /** Shrinks type so long names still fit. */
@@ -42,23 +68,24 @@ function Seed({ n, gold, size = 54 }: { n: number; gold?: boolean; size?: number
   return <div style={{ width: size, height: size, borderRadius: size, display: "flex", alignItems: "center", justifyContent: "center", background: gold ? C.gold : C.navy, color: gold ? C.navy : "#fff", fontFamily: "Serif", fontSize: size * .5 }}>{n}</div>;
 }
 
-function Contender({ t, id, caption }: { t: Tournament; id: string; caption: string }) {
+function Contender({ t, id, caption, pic }: { t: Tournament; id: string; caption: string; pic?: string }) {
   const name = nameOf(t, id);
   return <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between", background: "#fff", border: `2px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
-    <Seed n={seedOf(t, id)} />
-    <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(name, 68, 34, 14), lineHeight: 1.05, color: C.ink }}>{name}</div>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}><Seed n={seedOf(t, id)} />{pic && <Pic src={pic} size={150} />}</div>
+    <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(name, pic ? 56 : 68, 34, 14), lineHeight: 1.05, color: C.ink }}>{name}</div>
     <div style={{ display: "flex", fontSize: 22, color: C.muted }}>{caption}</div>
   </div>;
 }
 
 /** The link preview: the champion, the matchup being voted on, or the title. */
-export function preview(t: Tournament) {
+export function preview(t: Tournament, pics: Pics = {}) {
   const champion = championOf(t), rounds = roundCount(t);
   const live = t.matches.find(ready);
   const status = champion ? "Champion crowned" : live ? `${roundName(live.round, rounds)} · ${t.mode === "group" ? "Voting open" : "In play"}` : `${t.entries.length} contenders`;
   return <Sheet label="BRACKET NITE" status={status}>
     {champion ? <div style={{ flex: 1, display: "flex", alignItems: "center", padding: "0 56px", background: C.wash }}>
-      <div style={{ width: 150, height: 150, borderRadius: 150, background: C.gold, border: "3px solid #c6a24b", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Serif", fontSize: 84, color: C.navy, marginRight: 44 }}>1</div>
+      {pics[champion.id] ? <div style={{ display: "flex", marginRight: 44 }}><Pic src={pics[champion.id]} size={260} gold /></div>
+        : <div style={{ width: 150, height: 150, borderRadius: 150, background: C.gold, border: "3px solid #c6a24b", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Serif", fontSize: 84, color: C.navy, marginRight: 44 }}>1</div>}
       <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
         <div style={{ display: "flex", fontSize: 24, letterSpacing: 4, color: C.muted }}>THE CHAMPION</div>
         <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(champion.name, 104, 48, 14), lineHeight: 1.05, color: C.ink, margin: "10px 0 18px" }}>{champion.name}</div>
@@ -67,9 +94,9 @@ export function preview(t: Tournament) {
     </div> : live ? <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "30px 36px 34px" }}>
       <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(t.title, 44, 30, 34), color: C.ink, marginBottom: 22 }}>{t.title}</div>
       <div style={{ flex: 1, display: "flex", alignItems: "stretch" }}>
-        <Contender t={t} id={live.a!} caption={t.entries.find(e => e.id === live.a)?.tag || "Contender"} />
+        <Contender t={t} id={live.a!} pic={pics[live.a!]} caption={t.entries.find(e => e.id === live.a)?.tag || "Contender"} />
         <div style={{ width: 84, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Serif", fontSize: 32, color: C.muted }}>vs.</div>
-        <Contender t={t} id={live.b!} caption={t.entries.find(e => e.id === live.b)?.tag || "Contender"} />
+        <Contender t={t} id={live.b!} pic={pics[live.b!]} caption={t.entries.find(e => e.id === live.b)?.tag || "Contender"} />
       </div>
     </div> : <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 56px" }}>
       <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(t.title, 96, 48, 20), lineHeight: 1.05, color: C.ink }}>{t.title}</div>
@@ -91,7 +118,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 }
 
 /** Tall card for stories: the champion and the road it took. */
-export function championCard(t: Tournament) {
+export function championCard(t: Tournament, pics: Pics = {}) {
   const champion = championOf(t)!, rounds = roundCount(t);
   const road = t.matches.filter(m => m.winner === champion.id && !m.bye);
   const notable = t.matches.map(m => ({ m, v: verdicts(t, m) })).filter(x => x.v.length && x.v[0] !== "No votes cast").at(-1);
@@ -99,7 +126,8 @@ export function championCard(t: Tournament) {
     <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 48px" }}>
       <div style={{ display: "flex", fontSize: 30, color: C.muted }}>{t.title}</div>
       <div style={{ display: "flex", alignItems: "center", margin: "44px 0 12px" }}>
-        <div style={{ width: 120, height: 120, borderRadius: 120, background: C.gold, border: "3px solid #c6a24b", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Serif", fontSize: 68, color: C.navy, marginRight: 30 }}>1</div>
+        {pics[champion.id] ? <div style={{ display: "flex", marginRight: 30 }}><Pic src={pics[champion.id]} size={280} gold /></div>
+          : <div style={{ width: 120, height: 120, borderRadius: 120, background: C.gold, border: "3px solid #c6a24b", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "Serif", fontSize: 68, color: C.navy, marginRight: 30 }}>1</div>}
         <div style={{ display: "flex", fontSize: 30, letterSpacing: 5, color: C.muted }}>THE CHAMPION</div>
       </div>
       <div style={{ display: "flex", fontFamily: "Serif", fontSize: fit(champion.name, 128, 64, 12), lineHeight: 1.04, color: C.ink, marginBottom: 48 }}>{champion.name}</div>

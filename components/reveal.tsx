@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import {Trophy} from 'lucide-react';
 import type {Counts,Match} from '@/lib/engine';
 
-export type Revealed=Omit<Match,'counts'>&{counts:Counts|null;verdicts:string[]};
+export type Revealed=Omit<Match,'counts'>&{counts:Counts|null;verdicts:string[];notes?:{id:string;name:string;note:string}[]};
 
 /** One result: the bars fill, then the winner and the verdict land. */
 function Result({match,names}:{match:Revealed;names:Record<string,string>}){
@@ -23,6 +23,7 @@ function Result({match,names}:{match:Revealed;names:Record<string,string>}){
       </div>;
     })}</div>
     <div className="reveal-verdict">{stage===2&&<><strong>{names[match.winner!]} advances.</strong>{match.verdicts.map(v=><span className="verdict" key={v}>{v}</span>)}</>}</div>
+    {stage===2&&!!match.notes?.length&&<ul className="notes reveal-notes">{match.notes.slice(0,2).map(n=><li key={n.id}><strong>{n.name}</strong><span>{n.note}</span></li>)}</ul>}
   </>;
 }
 

@@ -79,12 +79,20 @@ export async function viewFor(row: Row, who: Identity) {
     t.source ? s.find(t.source) : null,
     t.status === "complete" && (row.visibility === "public" || t.root) ? s.family(t.root || row.id) : [],
   ]);
-  const myVotes = me && group ? await s.votesOf(row.id, me.id) : {};
+  const [myVotes, reactions] = await Promise.all([
+    me && group ? s.votesOf(row.id, me.id) : {},
+    group && t.status !== "draft" ? s.reactions(row.id, me?.id ?? null) : null,
+  ]);
+  // Comments on a public bracket are only shown when they were checked on the way in.
+  const showNotes = row.visibility !== "public" || aiReady();
   const voters = Object.fromEntries(Object.entries(tally).map(([match, counts]) => [match, Object.values(counts).reduce((a, b) => a + b, 0)]));
   const matchup = source && source.data.status !== "draft" ? compare(t, source.data) : null;
+  const view = publicView(t, { host, participant: me ? { id: me.id, name: me.name } : null, myVotes, voters });
   return {
     id: row.id, slug: row.slug, path: pathOf(row), revision: row.revision, visibility: row.visibility,
-    ...publicView(t, { host, participant: me ? { id: me.id, name: me.name } : null, myVotes, voters }),
+    ...view,
+    matches: view.matches.map(m => ({ ...m, reactions: reactions?.counts[m.id] ?? {}, myReaction: reactions?.mine[m.id] ?? null, notes: m.closed && showNotes ? (reactions?.notes[m.id] ?? []).slice(0, 12) : [] })),
+    notesAllowed: showNotes,
     participantCount: players,
     hostNotify: host ? t.hostNotify !== false : undefined,
     me: me ? { id: me.id, notify: me.notify, account: !!me.account, profile: me.profile, picks: me.picks, score: me.picks ? scorePicks(t, me.picks) : null, recap: group ? recapOf(t, myVotes) : null } : null,

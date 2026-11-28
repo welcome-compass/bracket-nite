@@ -1,9 +1,11 @@
 /**
  * Drives a running app over HTTP, the way browsers do. Start it first with the memory store:
- *   BN_STORE=memory SESSION_SECRET=e2e npm run dev
+ *   BN_STORE=memory SESSION_SECRET=e2e BN_WIKI_API=http://localhost:3999 npm run dev
  *   npm run test:e2e
+ * Wikipedia is played by a stand-in on port 3999, started by the pictures test.
  */
 import {test} from 'node:test';
+import {createServer} from 'node:http';
 import assert from 'node:assert/strict';
 import {encodeSession} from '../../lib/session-token';
 
@@ -110,4 +112,84 @@ test('requests from other sites and oversized or unknown actions are refused',as
  assert.equal(response.status,403);
  assert.equal((await client('host@example.com').post({action:'nope',id:'00000000-0000-4000-8000-000000000000'})).status,404);
  assert.equal((await fetch(BASE+'/api/cron')).status,401);
+});
+
+test('players react and comment; comments wait for the result and the host can remove them',async()=>{
+ const host=client('react@example.com'),sam=client(),lee=client();
+ const {id}=await host.post({action:'create',title:'Reactions',entries,mode:'group',seeded:true});
+ await host.post({action:'start',id});
+ await sam.post({action:'join',id,name:'Sam'});await lee.post({action:'join',id,name:'Lee'});
+ assert.equal((await client().post({action:'react',id,match:'0-0',kind:'tough'})).status,403);
+ assert.equal((await sam.post({action:'react',id,match:'0-0',kind:'nope'})).status,400);
+ assert.equal((await sam.post({action:'react',id,match:'1-0',kind:'tough'})).status,400);
+ assert.equal((await sam.post({action:'react',id,match:'0-0',kind:'tough',note:'x'.repeat(81)})).status,400);
+ assert.equal((await sam.post({action:'react',id,match:'0-0',kind:'tough',note:'  Elf by   a mile '})).status,200);
+ assert.equal((await sam.post({action:'react',id,match:'0-0',kind:'robbed',note:'Elf by a mile'})).status,200);
+ assert.equal((await lee.post({action:'react',id,match:'0-0',kind:'robbed',note:'No contest'})).status,200);
+ let view=await sam.get('?id='+id);
+ assert.deepEqual(view.matches[0].reactions,{robbed:2});
+ assert.deepEqual(view.matches[0].myReaction,{kind:'robbed',note:'Elf by a mile'});
+ assert.deepEqual(view.matches[0].notes,[]);assert.equal(view.notesAllowed,true);
+
+ await sam.post({action:'vote',id,match:'0-0',entry:view.matches[0].a});
+ await host.post({action:'close',id,match:'0-0'});
+ view=await client().get('?id='+id);
+ assert.deepEqual(view.matches[0].notes.map((n:Json)=>[n.name,n.note]).sort(),[['Lee','No contest'],['Sam','Elf by a mile']]);
+ assert.equal(view.matches[0].myReaction,null);
+ const samId=(await sam.get('?id='+id)).participant.id;
+ // Lee can't remove Sam's; the host can without having joined; Lee can remove their own.
+ await lee.post({action:'unreact',id,match:'0-0',participant:samId});
+ assert.equal((await client().get('?id='+id)).matches[0].notes.length,1);
+ assert.equal((await host.post({action:'unreact',id,match:'0-0',participant:samId})).status,200);
+ view=await client().get('?id='+id);
+ assert.deepEqual(view.matches[0].notes,[]);assert.deepEqual(view.matches[0].reactions,{});
+ assert.equal((await client().post({action:'unreact',id,match:'0-0'})).status,403);
+
+ // A public bracket shows no comment that was not checked on the way in.
+ await host.post({action:'settings',id,visibility:'public'});
+ const open=await lee.post({action:'react',id,match:'0-1',kind:'love',note:'Both great'});
+ view=await lee.get('?id='+id);
+ if(view.ai)assert.equal(view.notesAllowed,true);
+ else{assert.equal(open.error,'Comments are off for this public bracket.');assert.equal(view.notesAllowed,false);}
+ assert.equal((await lee.post({action:'react',id,match:'0-1',kind:'love'})).status,200);
+});
+
+test('the host adds, swaps and removes Wikipedia pictures; nobody else can',async()=>{
+ const asked:string[]=[];
+ const wikipedia=createServer((req,res)=>{
+  const search=new URL(req.url!,'http://x').searchParams.get('gsrsearch')||'';asked.push(search);
+  const file=/^Klaus/.test(search)?null:search.replace(/\W+/g,'_');
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify(file?{query:{pages:{'1':{title:search+' (article)',index:1,thumbnail:{source:`https://upload.wikimedia.org/wikipedia/en/${file}.jpg?utm=1`}}}}}:{batchcomplete:''}));
+ }).listen(3999);
+ try{
+  const host=client('pictures@example.com');
+  const made=await host.post({action:'create',title:'Pictures',entries,mode:'personal',seeded:true});
+  const id=made.id;
+  assert.equal((await client('other@example.com').post({action:'pictures',id})).status,403);
+  const found=await host.post({action:'pictures',id,kind:'film'});
+  assert.deepEqual([found.found,found.missing],[3,1]);
+  let view=await host.get('?id='+id);
+  const byName=()=>Object.fromEntries(view.entries.map((e:Json)=>[e.name,e]));
+  assert.deepEqual(byName().Elf.image,{url:'https://upload.wikimedia.org/wikipedia/en/Elf_film.jpg',page:'Elf film (article)'});
+  assert.equal(byName().Klaus.image,undefined);
+  assert.deepEqual(asked.filter(q=>/^Klaus/.test(q)),['Klaus film','Klaus']);
+
+  const klaus=byName().Klaus.id,elf=byName().Elf.id;
+  assert.equal((await host.post({action:'pictures',id,entry:klaus,query:'Klaus 2019'})).error,'No picture found for that. Try different words.');
+  assert.equal((await host.post({action:'pictures',id,entry:klaus,query:'Santa origin story'})).status,200);
+  assert.equal((await host.post({action:'pictures',id,entry:elf,remove:true})).status,200);
+  assert.equal((await host.post({action:'pictures',id,entry:'nope',remove:true})).status,400);
+  view=await host.get('?id='+id);
+  assert.equal(byName().Klaus.image.page,'Santa origin story (article)');assert.equal(byName().Elf.image,undefined);
+
+  // Share images still render when a picture can't be fetched.
+  await host.post({action:'start',id});
+  assert.equal((await fetch(BASE+made.path+'/opengraph-image')).headers.get('content-type'),'image/png');
+  // A copy carries the pictures; clearing removes them all.
+  const copy=await host.post({action:'copy',id,mode:'group'});
+  assert.equal((await host.get('?id='+copy.id)).entries.filter((e:Json)=>e.image).length,3);
+  await host.post({action:'pictures',id,clear:true});
+  assert.equal((await host.get('?id='+id)).entries.filter((e:Json)=>e.image).length,0);
+ }finally{wikipedia.close();}
 });

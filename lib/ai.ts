@@ -89,3 +89,23 @@ export async function fitForPublic(title: string, entries: string[]): Promise<bo
   );
   return out?.ok === true;
 }
+
+/** True when a player's one-line comment is fine to show on a public bracket. */
+export async function fitNote(note: string): Promise<boolean> {
+  const out = await ask<{ ok: boolean }>(
+    `Decide whether this one-line comment on a friendly bracket vote may be shown publicly. Set ok to false if it is hateful, sexually explicit, harassing, threatening, spam, or reveals personal information. Playful trash talk about movies, food, songs and the like is fine.\n\n${data({ comment: note })}`,
+    { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+    8_000,
+  );
+  return out?.ok === true;
+}
+
+/** The Wikipedia article each contender most likely refers to, so pictures match the right thing. */
+export async function articleTitles(title: string, entries: { id: string; name: string }[]): Promise<Record<string, string>> {
+  const out = await ask<{ articles: { id: string; article: string }[] }>(
+    `For each contender in this bracket, give the exact title of the English Wikipedia article it most likely refers to, using the bracket title for context (for example "Elf (film)" in a movie bracket). Leave article empty if unsure.\n\n${data({ title, contenders: entries })}`,
+    { type: "object", properties: { articles: { type: "array", items: { type: "object", properties: { id: { type: "string" }, article: { type: "string" } }, required: ["id", "article"] } } }, required: ["articles"] },
+    10_000,
+  );
+  return Object.fromEntries((out?.articles || []).filter(a => clip(a.article, 150)).map(a => [a.id, clip(a.article, 150)]));
+}

@@ -5,6 +5,8 @@ import {useRouter} from 'next/navigation';
 import {SignIn} from '@/components/sign-in';
 import {Predict} from '@/components/predict';
 import {Reveal,type Revealed} from '@/components/reveal';
+import {Picture,PictureCredit,PicturesPanel} from '@/components/pictures';
+import {Reactions} from '@/components/reactions';
 import {Award,Check,CheckCircle2,ChevronDown,ChevronUp,Circle,Clock,Copy,Download,Eye,Film,Flag,Globe,LayoutGrid,List,LoaderCircle,Mail,Plus,Share2,Shuffle,Sparkles,Trophy,Users,X} from 'lucide-react';
 import {api,referrer,savedDraft,shareImage,shareLink,timeLeft,track} from '@/lib/client';
 import {starters} from '@/lib/starters';
@@ -147,6 +149,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
   },[view,home?.ai,topic]);
 
   const names:Record<string,string>=Object.fromEntries((bracket?.entries||[]).map(e=>[e.id,e.name]));
+  const entryOf=(id:string|null)=>bracket?.entries.find(e=>e.id===id);
   const tags:Record<string,string|undefined>=Object.fromEntries((bracket?.entries||[]).map(e=>[e.id,e.tag]));
   const rounds=bracket?Array.from(new Set(bracket.matches.map(m=>m.round))):[];
   const matchesThisRound=bracket?.matches.filter(m=>m.round===round)||[];
@@ -202,7 +205,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
     return <article key={match.id} className={'mini-match '+(match.closed?'decided':'')}>
       <div className="mini-meta"><span>{match.bye?'Opening-round bye':'Match '+(match.index+1)}</span><span>{match.verdicts[0]||(match.closed?'Decided':isReady(match)?(match.myVote?'You voted':'Ready'):'Coming up')}</span></div>
       {[match.a,match.b].map((id,i)=><div key={i} className={'mini-contender '+(id&&match.winner===id?'mini-winner':'')}>
-        <span>{id?names[id]:match.bye?'Free pass':'Awaiting winner'}</span>
+        <span className="mini-name"><Picture entry={entryOf(id)} className="mini-picture"/>{id?names[id]:match.bye?'Free pass':'Awaiting winner'}</span>
         {id&&match.closed&&<span className="mini-score">{match.winner===id&&<Check size={13} aria-label="Winner"/>}{group&&!match.bye?match.counts?.[id]||0:null}</span>}
       </div>)}
       {bracket.status!=='draft'&&!match.bye&&<button className="mini-open" onClick={()=>{setRound(match.round);changeFocus(match.id);}}>View matchup</button>}
@@ -218,6 +221,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
         {[match.a,match.b].map((id,i)=>{
           const winner=!!id&&match.winner===id,selected=!!id&&match.myVote===id;
           const content=<><span className="choice-top"><span className="seed-chip">{id?bracket.order.indexOf(id)+1:'—'}</span><span className="choice-context">{winner?'Winner':id&&bracket.watch&&bracket.entries.find(e=>e.id===id)?.watched?'Watched':id?tags[id]||'Contender':'Next round'}</span></span>
+            <Picture entry={entryOf(id)} className="choice-picture"/>
             <span className="film-title">{id?names[id]:match.bye?'Free pass':'Awaiting winner'}</span>
             <span className="choice-bottom">{winner?<Trophy size={16}/>:selected?<CheckCircle2 size={16}/>:canVote?<Circle size={16}/>:null}<span>{match.closed?(winner?'Advancing':match.bye?'':'Out of the running'):selected?'Your pick':canVote?'Pick this entry':canPlay&&group?'Waiting for votes':canPlay?'Ready for a decision':'Earlier matchups decide this entry'}</span>
             {match.closed&&id&&group&&!match.bye&&<span className="vote-count">{votes(match.counts?.[id]||0)}</span>}</span></>;
@@ -226,6 +230,8 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
         <span className="versus" aria-hidden="true">vs.</span>
       </div>
       <div className="vote-strip" aria-live="polite">{match.closed?<Award size={17}/>:match.myVote?<CheckCircle2 size={17}/>:<Flag size={17}/>}<span>{match.bye?names[match.winner!]+' advances with an opening-round bye.':match.closed?names[match.winner!]+' advances.'+(match.verdicts.length?' '+match.verdicts.join(' · ')+'.':''):match.myVote?'Your pick is in. You can change it until voting closes.':canVote?'Which one gets your vote?':canPlay&&group?'Join the vote below. Totals stay private until voting closes.':canPlay?bracket.host?'Choose the winner when you’re ready.':'The host will choose who advances.':'This matchup opens when both entries have advanced.'}</span></div>
+      {group&&!match.bye&&match.a&&match.b&&<Reactions key={match.id} match={match} me={bracket.participant?.id||null} host={bracket.host} joinable={bracket.status==='active'} notesAllowed={bracket.notesAllowed} busy={busy} react={(kind,note)=>void action('react',{match:match.id,kind,note})} remove={participant=>void action('unreact',{match:match.id,participant})}/>}
+      <PictureCredit entries={[entryOf(match.a),entryOf(match.b)]}/>
       {canPlay&&bracket.host&&<div className="host-row"><span>You’re the host. Decisions are final once a matchup closes.</span>{closeControls(match)}</div>}
     </article>;
   }
@@ -281,10 +287,11 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
       {bracket.status==='draft'?<>
         <section className="setup-panel"><div><h2>Meet your matchups.</h2><p>{bracket.seeded?'Seeded in list order: the favorite meets the lowest seed. Move entries to change their seed, or shuffle for a random draw.':'Shuffle the field or move entries up and down. The lineup locks when you start.'}</p>{bracket.source&&<p>This copy starts fresh with the original opening matchups.</p>}</div><div className="toolbar"><button disabled={busy} className="secondary" onClick={()=>action('setup',{order:shuffled(bracket.order),seeded:false})}><Shuffle size={16}/> Shuffle</button><button className="secondary" disabled={busy} onClick={()=>{setEdit(!edit);setEntryDraft(bracket.entries.map(e=>e.name).join('\n'));}}>{edit?'Cancel editing':'Edit entries'}</button><button disabled={busy} className="primary" onClick={()=>action('start')}>{busy&&<LoaderCircle className="spin" size={17}/>} Start bracket</button></div></section>
         {edit&&<section className="form-panel entry-editor"><div className="form-content"><label className="field">One entry per line<textarea rows={8} value={entryDraft} onChange={e=>setEntryDraft(e.target.value)}/></label><button disabled={busy} className="primary" onClick={async()=>{const success=await action('setup',{entries:entryDraft.split('\n').map(s=>s.trim()).filter(Boolean)});if(success)setEdit(false);}}>Save entries</button></div></section>}
-        <div className="setup-grid">{bracket.order.map((id,i)=><div className="order-entry" key={id}><span className="seed-chip">{i+1}</span><span>{names[id]}</span><button className="move-button" aria-label={'Move '+names[id]+' up'} disabled={busy||i===0} onClick={()=>{const order=[...bracket.order];[order[i-1],order[i]]=[order[i],order[i-1]];void action('setup',{order});}}><ChevronUp size={19}/></button><button className="move-button" aria-label={'Move '+names[id]+' down'} disabled={busy||i===bracket.order.length-1} onClick={()=>{const order=[...bracket.order];[order[i+1],order[i]]=[order[i],order[i+1]];void action('setup',{order});}}><ChevronDown size={19}/></button></div>)}</div>
+        <div className="setup-grid">{bracket.order.map((id,i)=><div className="order-entry" key={id}><span className="seed-chip">{i+1}</span><span>{names[id]}</span><Picture entry={entryOf(id)} className="mini-picture"/><button className="move-button" aria-label={'Move '+names[id]+' up'} disabled={busy||i===0} onClick={()=>{const order=[...bracket.order];[order[i-1],order[i]]=[order[i],order[i-1]];void action('setup',{order});}}><ChevronUp size={19}/></button><button className="move-button" aria-label={'Move '+names[id]+' down'} disabled={busy||i===bracket.order.length-1} onClick={()=>{const order=[...bracket.order];[order[i+1],order[i]]=[order[i],order[i+1]];void action('setup',{order});}}><ChevronDown size={19}/></button></div>)}</div>
+        {!edit&&<PicturesPanel entries={bracket.order.map(id=>entryOf(id)!)} busy={busy} act={extra=>action('pictures',extra)}/>}
         <section className="opening-preview"><div className="section-heading"><h2>Opening-round scorecards</h2><span className="secondary-text">{bracket.matches.filter(m=>m.bye).length?bracket.matches.filter(m=>m.bye).length+' opening-round byes':'An even field'}</span></div><div className="mini-grid">{bracket.matches.filter(m=>m.round===0).map(compactMatch)}</div></section>
       </>:<>
-        {champion?<section className="champion"><div className="champion-medal"><Trophy size={32}/></div><div><p className="eyebrow">The champion</p><h2>{champion}</h2><p>{bracket.recap||`${bracket.entries.length} contenders. One last entry standing.`}</p>
+        {champion?<section className="champion">{entryOf(bracket.matches.at(-1)!.winner)?.image?<Picture entry={entryOf(bracket.matches.at(-1)!.winner)} className="champion-picture"/>:<div className="champion-medal"><Trophy size={32}/></div>}<div><p className="eyebrow">The champion</p><h2>{champion}</h2><p>{bracket.recap||`${bracket.entries.length} contenders. One last entry standing.`}</p>
           <div className="toolbar champion-actions"><button className="primary" disabled={busy} onClick={()=>card('champion')}><Download size={16}/> Share the champion card</button><button className="secondary" disabled={busy} onClick={()=>card('bracket')}><LayoutGrid size={16}/> Bracket image</button><button className="secondary" onClick={share}><Share2 size={16}/> Share link</button></div></div></section>
         :<div className="tournament-progress"><span>{completed} of {total} matchups decided</span><progress value={completed} max={total} aria-label="Tournament progress"/><span>{bracket.entries.length-completed} contenders still in the running</span>{bracket.roundEnds&&<span className="deadline"><Clock size={15}/> This round closes in {timeLeft(bracket.roundEnds,now)}</span>}</div>}
 

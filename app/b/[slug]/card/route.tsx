@@ -1,4 +1,4 @@
-import { bracketCard, bracketSize, championCard, png, recapCard } from "@/lib/cards";
+import { bracketCard, bracketSize, championCard, pictures, png, recapCard } from "@/lib/cards";
 import { championOf, recapOf } from "@/lib/engine";
 import { isUuid, store } from "@/lib/store";
 
@@ -17,5 +17,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
     if (!player) return missing();
     return png(recapCard(t, player, recapOf(t, await store().votesOf(row.id, player.id))), 1080, 1920);
   }
-  return championOf(t) ? png(championCard(t), 1080, 1920) : missing();
+  const champion = championOf(t);
+  return champion ? png(championCard(t, await pictures(t, [champion.id])), 1080, 1920) : missing();
 }

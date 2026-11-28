@@ -14,7 +14,7 @@ This rule governs every other rule here. Leave the repo cleaner than you found i
 Commit and push directly to `main`. No branches or pull requests.
 
 1. `git pull --rebase origin main`
-2. Run `npm run lint` and `npm test`. Fix anything that fails. For changes to the API or pages, also run the end-to-end tests: start `BN_STORE=memory SESSION_SECRET=e2e npm run dev`, then `SESSION_SECRET=e2e npm run test:e2e`.
+2. Run `npm run lint` and `npm test`. Fix anything that fails. For changes to the API or pages, also run the end-to-end tests: start `BN_STORE=memory SESSION_SECRET=e2e BN_WIKI_API=http://localhost:3999 npm run dev`, then `SESSION_SECRET=e2e npm run test:e2e`.
 3. Commit with a short, clear message.
 4. `git push origin main`
 
@@ -31,6 +31,7 @@ Add short, durable facts about the app here as they come up.
 - A bracket's structure and results are one `jsonb` row, written conditionally on `revision`. Players and their votes live in `participants` and `votes`, so voting never rewrites the bracket row. Vote counts are frozen onto a matchup when it closes.
 - All database access goes through `lib/store.ts`. `lib/engine.ts` is pure rules shared by server, browser and tests.
 - Gemini, Resend and cron are optional: every feature that needs a missing key hides itself or does nothing.
+- Entry pictures are Wikipedia lead images only (`lib/wiki.ts`), stored as a Wikimedia URL and hotlinked. There are no uploads. Comments on a public bracket must pass the Gemini check, so without a key they are off there.
 - Brackets are unlisted unless the host chooses Public. Only public ones are indexed, listed at `/brackets` and in the sitemap.
 
 <!-- BEGIN:nextjs-agent-rules -->

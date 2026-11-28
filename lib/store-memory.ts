@@ -1,8 +1,8 @@
 import { points, type Counts, type Picks } from "@/lib/engine";
-import { columns, isUuid, type Event, type Participant, type Row, type Store } from "@/lib/store";
+import { columns, isUuid, type Event, type Participant, type Reactions, type Row, type Store } from "@/lib/store";
 
 type StoredParticipant = Participant & { tournament: string; hash: string | null; created: number };
-type Memory = { rows: Map<string, Row>; participants: StoredParticipant[]; votes: Map<string, string>; events: (Event & { at: number })[] };
+type Memory = { rows: Map<string, Row>; participants: StoredParticipant[]; votes: Map<string, string>; reactions?: Map<string, { kind: string; note: string | null }>; events: (Event & { at: number })[] };
 
 const clone = <T,>(value: T): T => structuredClone(value);
 const strip = ({ tournament: _t, hash: _h, created: _c, ...p }: StoredParticipant): Participant => { void _t; void _h; void _c; return p; };
@@ -83,6 +83,23 @@ export function memoryStore(): Store {
       const decided = m.rows.get(tournament)?.data.matches.filter(x => x.closed && !x.bye) ?? [];
       return players(tournament).filter(p => p.picks).map(p => ({ id: p.id, name: p.name, created: p.created, score: decided.reduce((sum, x) => sum + (p.picks![x.id] === x.winner ? points(x.round) : 0), 0) }))
         .sort((a, b) => b.score - a.score || a.created - b.created).slice(0, limit).map(({ id, name, score }) => ({ id, name, score }));
+    },
+    async react(tournament, match, participant, kind, note) {
+      (m.reactions ??= new Map()).set([tournament, match, participant].join("|"), { kind, note });
+    },
+    async unreact(tournament, match, participant) {
+      m.reactions?.delete([tournament, match, participant].join("|"));
+    },
+    async reactions(tournament, participant) {
+      const out: Reactions = { counts: {}, notes: {}, mine: {} };
+      for (const [key, r] of [...(m.reactions ?? [])].reverse()) {
+        const [t, match, who] = key.split("|");
+        if (t !== tournament) continue;
+        (out.counts[match] ??= {})[r.kind] = (out.counts[match][r.kind] || 0) + 1;
+        if (r.note) (out.notes[match] ??= []).push({ id: who, name: m.participants.find(p => p.id === who)?.name || "", note: r.note });
+        if (who === participant) out.mine[match] = r;
+      }
+      return out;
     },
     async log(event) {
       m.events.push({ ...event, at: Date.now() });

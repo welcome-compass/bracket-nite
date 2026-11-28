@@ -10,6 +10,7 @@ export type Profile = { label: string; line: string };
 export type Participant = { id: string; name: string; account: string | null; notify: boolean; picks: Picks | null; profile: Profile | null };
 export type Listed = { id: string; slug: string | null; title: string; status: string; mode: string; entries: number; created: string };
 export type PublicBracket = { id: string; slug: string; title: string; status: string; champion: string | null; entries: number; players: number; plays: number; created: string };
+export type Reactions = { counts: Record<string, Record<string, number>>; notes: Record<string, { id: string; name: string; note: string }[]>; mine: Record<string, { kind: string; note: string | null }> };
 export type Event = { name: string; tournament?: string | null; actor?: string | null; ref?: string | null; meta?: Record<string, unknown> };
 
 /** Everything the app asks of the database. Supabase in production, memory for local runs without it. */
@@ -32,6 +33,10 @@ export interface Store {
   tally(tournament: string, matches: string[]): Promise<Record<string, Counts>>;
   votesOf(tournament: string, participant: string): Promise<Picks>;
   leaderboard(tournament: string, limit: number): Promise<{ id: string; name: string; score: number }[]>;
+  react(tournament: string, match: string, participant: string, kind: string, note: string | null): Promise<void>;
+  unreact(tournament: string, match: string, participant: string): Promise<void>;
+  /** Counts for every matchup, recent comments, and one player's own reactions. */
+  reactions(tournament: string, participant: string | null): Promise<Reactions>;
   log(event: Event): Promise<void>;
   countEvents(name: string, actor: string | null, since: Date): Promise<number>;
 }
@@ -136,6 +141,24 @@ const supabaseStore: Store = {
   async leaderboard(tournament, limit) {
     const rows = check(await db().rpc("bn_leaderboard", { tid: tournament, lim: limit })) as { participant_id: string; name: string; score: number }[];
     return rows.map(r => ({ id: r.participant_id, name: r.name, score: Number(r.score) }));
+  },
+  async react(tournament, match, participant, kind, note) {
+    check(await db().from("reactions").upsert({ tournament_id: tournament, match_id: match, participant_id: participant, kind, note }));
+  },
+  async unreact(tournament, match, participant) {
+    check(await db().from("reactions").delete().eq("tournament_id", tournament).eq("match_id", match).eq("participant_id", participant));
+  },
+  async reactions(tournament, participant) {
+    const [counts, notes, mine] = await Promise.all([
+      db().rpc("bn_reactions", { tid: tournament }),
+      db().rpc("bn_notes", { tid: tournament, lim: 300 }),
+      participant ? db().from("reactions").select("match_id,kind,note").eq("tournament_id", tournament).eq("participant_id", participant) : { data: [], error: null },
+    ]);
+    const out: Reactions = { counts: {}, notes: {}, mine: {} };
+    for (const r of check(counts) as { match_id: string; kind: string; total: number }[]) (out.counts[r.match_id] ??= {})[r.kind] = Number(r.total);
+    for (const r of check(notes) as { match_id: string; participant_id: string; name: string; note: string }[]) (out.notes[r.match_id] ??= []).push({ id: r.participant_id, name: r.name, note: r.note });
+    for (const r of check(mine) as { match_id: string; kind: string; note: string | null }[]) out.mine[r.match_id] = { kind: r.kind, note: r.note };
+    return out;
   },
   async log(event) {
     check(await db().from("events").insert({ name: event.name, tournament_id: event.tournament ?? null, actor: event.actor ?? null, ref: event.ref && isUuid(event.ref) ? event.ref : null, meta: event.meta ?? null }));

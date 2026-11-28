@@ -1,4 +1,4 @@
-import { png, preview } from "@/lib/cards";
+import { pictures, png, preview, previewEntries } from "@/lib/cards";
 import { store } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -10,5 +10,6 @@ export const contentType = "image/png";
 export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
   const row = await store().find((await params).slug);
   const t = row && row.data.status !== "draft" ? row.data : null;
-  return png(preview(t ?? { title: "Bracket Nite", mode: "group", watch: false, status: "draft", entries: [], order: [], matches: [] }), size.width, size.height);
+  if (!t) return png(preview({ title: "Bracket Nite", mode: "group", watch: false, status: "draft", entries: [], order: [], matches: [] }), size.width, size.height);
+  return png(preview(t, await pictures(t, previewEntries(t))), size.width, size.height);
 }
