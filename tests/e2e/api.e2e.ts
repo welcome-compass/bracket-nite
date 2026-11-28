@@ -202,7 +202,7 @@ test('a host archives, restores and deletes their own bracket; nobody else can',
  assert.equal((await sam.post({action:'archive',id,on:true})).status,403);
  assert.equal((await sam.post({action:'delete',id})).status,403);
  assert.equal((await host.post({action:'archive',id,on:true})).status,200);
- let view=await sam.get('?id='+id);
+ const view=await sam.get('?id='+id);
  assert.equal(view.archived,true);assert.equal(view.visibility,'unlisted');assert.equal(view.participant.name,'Sam');
  assert.equal((await host.get()).brackets.find((b:Json)=>b.id===id).archived,true);
  assert.doesNotMatch(await (await fetch(BASE+'/sitemap.xml')).text(),new RegExp(made.path.slice(3)));
