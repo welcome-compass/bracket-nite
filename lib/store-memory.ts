@@ -1,5 +1,5 @@
 import { points, type Counts, type Picks } from "@/lib/engine";
-import { columns, isUuid, type Event, type Participant, type Reactions, type Row, type Store } from "@/lib/store";
+import { columns, isUuid, type AdminBracket, type Event, type Participant, type Reactions, type Row, type Store } from "@/lib/store";
 
 type StoredParticipant = Participant & { tournament: string; hash: string | null; created: number };
 type Memory = { rows: Map<string, Row>; participants: StoredParticipant[]; votes: Map<string, string>; reactions?: Map<string, { kind: string; note: string | null }>; events: (Event & { at: number })[] };
@@ -11,7 +11,7 @@ const strip = ({ tournament: _t, hash: _h, created: _c, ...p }: StoredParticipan
 export function memoryStore(): Store {
   const g = globalThis as { __bnMemory?: Memory };
   const m: Memory = (g.__bnMemory ??= { rows: new Map(), participants: [], votes: new Map(), events: [] });
-  const listed = (r: Row) => ({ id: r.id, slug: r.slug, title: r.data.title, status: r.data.status, mode: r.data.mode, entries: r.data.entries.length, created: r.created });
+  const listed = (r: Row) => ({ id: r.id, slug: r.slug, title: r.data.title, status: r.data.status, mode: r.data.mode, entries: r.data.entries.length, created: r.created, archived: !!r.data.archived });
   const players = (id: string) => m.participants.filter(p => p.tournament === id);
   return {
     async find(key) {
@@ -26,6 +26,11 @@ export function memoryStore(): Store {
       if (!current || current.revision !== row.revision) return false;
       m.rows.set(row.id, clone({ ...row, revision: row.revision + 1 }));
       return true;
+    },
+    async remove(id) {
+      m.rows.delete(id);
+      m.participants = m.participants.filter(p => p.tournament !== id);
+      for (const map of [m.votes, m.reactions]) for (const key of [...(map?.keys() ?? [])]) if (key.startsWith(id + "|")) map!.delete(key);
     },
     async owned(owner) {
       return [...m.rows.values()].filter(r => r.owner === owner).reverse().map(listed);
@@ -103,6 +108,27 @@ export function memoryStore(): Store {
     },
     async log(event) {
       m.events.push({ ...event, at: Date.now() });
+    },
+    async adminBrackets(limit) {
+      return [...m.rows.values()].reverse().slice(0, limit).map((r): AdminBracket => ({
+        id: r.id, slug: r.slug, owner: r.owner, title: r.data.title, status: r.data.status, mode: r.data.mode, visibility: r.visibility, archived: !!r.data.archived,
+        entries: r.data.entries.length, pictures: r.data.entries.filter(e => e.image).length, players: players(r.id).length,
+        comments: [...(m.reactions ?? [])].filter(([key, x]) => key.startsWith(r.id + "|") && x.note).length, created: r.created,
+      }));
+    },
+    async adminHosts(limit) {
+      const hosts = new Map<string, { owner: string; brackets: number; players: number; latest: string }>();
+      for (const r of m.rows.values()) {
+        const h = hosts.get(r.owner) ?? { owner: r.owner, brackets: 0, players: 0, latest: r.created };
+        h.brackets++; h.players += players(r.id).length; if (r.created > h.latest) h.latest = r.created;
+        hosts.set(r.owner, h);
+      }
+      return [...hosts.values()].sort((a, b) => b.latest.localeCompare(a.latest)).slice(0, limit);
+    },
+    async eventCounts(since) {
+      const out: Record<string, number> = {};
+      for (const e of m.events) if (e.at >= since.getTime()) out[e.name] = (out[e.name] || 0) + 1;
+      return out;
     },
     async countEvents(name, actor, since) {
       return m.events.filter(e => e.name === name && e.at >= since.getTime() && (!actor || e.actor === actor)).length;

@@ -1,4 +1,5 @@
 import type {Metadata} from 'next';
+import {Analytics} from '@vercel/analytics/next';
 import {SITE} from '@/lib/brackets';
 import './globals.css';
 
@@ -12,4 +13,4 @@ export const metadata:Metadata={
   openGraph:{siteName:'Bracket Nite',type:'website',title:'Bracket Nite: settle it with a bracket',description},
   twitter:{card:'summary_large_image'},
 };
-export default function Layout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}</body></html>}
+export default function Layout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}<Analytics/></body></html>}

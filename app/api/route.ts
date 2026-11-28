@@ -78,9 +78,17 @@ export async function POST(req:Request){try{
   const t=row.data,id=row.id,host=account===row.owner,roundBefore=currentRound(t),statusBefore=t.status;
   const identity={account,secret:cookieSecret(req,id)};
   let save=true,setCookie:string|undefined,result:Record<string,unknown>={ok:true};
-  if(['setup','start','close','closeRound','watched','settings','pictures'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
+  if(['setup','start','close','closeRound','watched','settings','pictures','archive','delete'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
 
-  if(body.action==='setup'){
+  if(body.action==='delete'){
+   await s.remove(id);
+   await s.log({name:'delete',actor:await actorOf(req,account),meta:{status:t.status,mode:t.mode}});
+   return response({ok:true});
+  }
+  if(body.action==='archive'){
+   // Archiving also unlists, so the bracket leaves the gallery and search engines.
+   t.archived=!!body.on;if(t.archived)row.visibility='unlisted';
+  }else if(body.action==='setup'){
    if(t.status!=='draft')fail('Entries are locked once play begins.');
    if(body.entries){const names=validateEntries(body.entries);t.entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t.order=t.entries.map(e=>e.id);}
    if(body.order){if(!Array.isArray(body.order)||body.order.length!==t.entries.length||new Set(body.order).size!==t.entries.length||body.order.some((v:string)=>!t.entries.some(e=>e.id===v)))fail('Invalid entry arrangement.');t.order=body.order;}

@@ -8,7 +8,9 @@ export type Visibility = "unlisted" | "public";
 export type Row = { id: string; owner: string; data: Tournament; revision: number; created: string; slug: string | null; visibility: Visibility };
 export type Profile = { label: string; line: string };
 export type Participant = { id: string; name: string; account: string | null; notify: boolean; picks: Picks | null; profile: Profile | null };
-export type Listed = { id: string; slug: string | null; title: string; status: string; mode: string; entries: number; created: string };
+export type Listed = { id: string; slug: string | null; title: string; status: string; mode: string; entries: number; created: string; archived?: boolean };
+export type AdminBracket = { id: string; slug: string | null; owner: string; title: string; status: string; mode: string; visibility: Visibility; archived: boolean; entries: number; pictures: number; players: number; comments: number; created: string };
+export type AdminHost = { owner: string; brackets: number; players: number; latest: string };
 export type PublicBracket = { id: string; slug: string; title: string; status: string; champion: string | null; entries: number; players: number; plays: number; created: string };
 export type Reactions = { counts: Record<string, Record<string, number>>; notes: Record<string, { id: string; name: string; note: string }[]>; mine: Record<string, { kind: string; note: string | null }> };
 export type Event = { name: string; tournament?: string | null; actor?: string | null; ref?: string | null; meta?: Record<string, unknown> };
@@ -19,6 +21,8 @@ export interface Store {
   insert(row: Omit<Row, "created" | "revision">): Promise<void>;
   /** Writes only if nobody else saved first. False means reload and retry. */
   save(row: Row): Promise<boolean>;
+  /** Deletes a bracket with its players, votes and reactions. */
+  remove(id: string): Promise<void>;
   owned(owner: string): Promise<Listed[]>;
   joined(account: string): Promise<Listed[]>;
   publicBrackets(limit: number): Promise<PublicBracket[]>;
@@ -39,6 +43,10 @@ export interface Store {
   reactions(tournament: string, participant: string | null): Promise<Reactions>;
   log(event: Event): Promise<void>;
   countEvents(name: string, actor: string | null, since: Date): Promise<number>;
+  /** Summaries for the admin page. */
+  adminBrackets(limit: number): Promise<AdminBracket[]>;
+  adminHosts(limit: number): Promise<AdminHost[]>;
+  eventCounts(since: Date): Promise<Record<string, number>>;
 }
 
 export class DbError extends Error {}
@@ -84,9 +92,12 @@ const supabaseStore: Store = {
       .eq("id", row.id).eq("revision", row.revision).select("id"));
     return (saved ?? []).length > 0;
   },
+  async remove(id) {
+    check(await db().from("tournaments").delete().eq("id", id));
+  },
   async owned(owner) {
     const rows = check(await db().from("tournaments").select("id,slug,data,created").eq("owner", owner).order("created", { ascending: false }).limit(100));
-    return (rows as Pick<Row, "id" | "slug" | "data" | "created">[]).map(r => ({ id: r.id, slug: r.slug, title: r.data.title, status: r.data.status, mode: r.data.mode, entries: r.data.entries.length, created: r.created }));
+    return (rows as Pick<Row, "id" | "slug" | "data" | "created">[]).map(r => ({ id: r.id, slug: r.slug, title: r.data.title, status: r.data.status, mode: r.data.mode, entries: r.data.entries.length, created: r.created, archived: !!r.data.archived }));
   },
   async joined(account) {
     return check(await db().rpc("bn_joined", { who: account })) as Listed[];
@@ -169,6 +180,18 @@ const supabaseStore: Store = {
     const { count, error } = await query;
     if (error) throw new DbError(error.message);
     return count ?? 0;
+  },
+  async adminBrackets(limit) {
+    const rows = check(await db().rpc("bn_admin_brackets", { lim: limit })) as AdminBracket[];
+    return rows.map(r => ({ ...r, players: Number(r.players), comments: Number(r.comments) }));
+  },
+  async adminHosts(limit) {
+    const rows = check(await db().rpc("bn_admin_hosts", { lim: limit })) as AdminHost[];
+    return rows.map(r => ({ ...r, brackets: Number(r.brackets), players: Number(r.players) }));
+  },
+  async eventCounts(since) {
+    const rows = check(await db().rpc("bn_event_counts", { since: since.toISOString() })) as { name: string; total: number }[];
+    return Object.fromEntries(rows.map(r => [r.name, Number(r.total)]));
   },
 };
 

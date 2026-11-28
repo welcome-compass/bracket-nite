@@ -14,6 +14,8 @@ export type Tournament={
  /** Hours each round stays open before it closes itself. Empty means the host closes by hand. */
  roundHours?:number|null;roundEnds?:string|null;
  source?:string;root?:string;ref?:string;recap?:string;
+ /** Put away by the host: off their list and the public gallery, but the link still works. */
+ archived?:boolean;
  /** The host gets round and champion emails unless they turn them off. */
  hostNotify?:boolean;
  /** Brackets from before votes moved to their own table. Read once by `upgrade`, then dropped. */

@@ -7,7 +7,7 @@ import {Predict} from '@/components/predict';
 import {Reveal,type Revealed} from '@/components/reveal';
 import {Picture,PictureCredit,PicturesPanel} from '@/components/pictures';
 import {Reactions} from '@/components/reactions';
-import {Award,Check,CheckCircle2,ChevronDown,ChevronUp,Circle,Clock,Copy,Download,Eye,Film,Flag,Globe,LayoutGrid,List,LoaderCircle,Mail,Plus,Share2,Shuffle,Sparkles,Trophy,Users,X} from 'lucide-react';
+import {Archive,Award,Check,CheckCircle2,ChevronDown,ChevronUp,Circle,Clock,Copy,Download,Eye,Film,Flag,Globe,LayoutGrid,List,LoaderCircle,Mail,Plus,Share2,Shuffle,Sparkles,Trash2,Trophy,Users,X} from 'lucide-react';
 import {api,referrer,savedDraft,shareImage,shareLink,timeLeft,track} from '@/lib/client';
 import {starters} from '@/lib/starters';
 import type {BracketView} from '@/lib/brackets';
@@ -39,6 +39,13 @@ function roundName(round:number, numberOfRounds:number) {
   return round===0?'Opening round':'Round '+(round+1);
 }
 const votes=(n:number)=>`${n} ${n===1?'vote':'votes'}`;
+
+/** Deleting asks twice, in place, because it cannot be undone. */
+function DeleteBracket({busy,played,onDelete}:{busy:boolean;played:boolean;onDelete:()=>void}){
+  const [sure,setSure]=useState(false);
+  return sure?<><span>{played?'Delete this bracket with its players, votes and comments? Shared links will stop working.':'Delete this bracket for good?'}</span><button type="button" className="text-button danger-text" disabled={busy} onClick={onDelete}>Yes, delete it</button><button type="button" className="text-button" onClick={()=>setSure(false)}>Keep it</button></>
+    :<button type="button" className="text-button danger-text" disabled={busy} onClick={()=>setSure(true)}><Trash2 size={15}/> Delete bracket</button>;
+}
 
 export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:string}) {
   const router=useRouter();
@@ -164,6 +171,10 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
   const waiting=bracket?.me&&group&&bracket.status==='active'?bracket.matches.filter(m=>isReady(m)&&!m.myVote):[];
   const url=bracket?location.origin+bracket.path:'';
 
+  function deleteBracket() {
+    if(!bracket)return;
+    void run(async()=>{await api({action:'delete',id:bracket.id});router.push('/');});
+  }
   function chooseRound(value:number) {setRound(value);setFocusId(null);setOverview(false);}
   function changeFocus(id:string) {setFocusId(id);setOverview(false);}
   function copyBracket(mode:'personal'|'group') {
@@ -251,7 +262,8 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
       <div className="sample-scorecard" aria-label="Sample holiday movie scorecard"><div className="sample-bar"><span>Holiday movie cup</span><span>Quarterfinals</span></div><div className="sample-opponents"><div><span className="seed-chip">1</span><strong>Home<br/>Alone</strong><span className="sample-caption">The family classic</span></div><span className="sample-vs">vs.</span><div><span className="seed-chip">4</span><strong>Elf</strong><span className="sample-caption">The crowd favorite</span></div></div><div className="sample-bottom"><Trophy size={18}/><span>A champion is a few good debates away.</span></div></div></section>
 
       <section className="your-brackets"><div className="section-heading"><div><p className="eyebrow">Saved seats</p><h2>Your brackets</h2></div><span className="secondary-text">Pick up where you left off.</span></div>
-      {!home?<p className="secondary-text">{error?'Your brackets could not be loaded.':'Loading your brackets…'}</p>:home.brackets.length?savedList(home.brackets):<div className="empty-state"><Flag size={27}/><div><h3>Your table is open.</h3><p>{home.user?'Create a bracket to start your first tournament.':'Sign in to save a bracket. Joining someone else’s? Open their invitation link.'}</p></div><button className="secondary" onClick={()=>router.push('/new')}>Make a bracket</button></div>}
+      {!home?<p className="secondary-text">{error?'Your brackets could not be loaded.':'Loading your brackets…'}</p>:home.brackets.some(b=>!b.archived)?savedList(home.brackets.filter(b=>!b.archived)):<div className="empty-state"><Flag size={27}/><div><h3>Your table is open.</h3><p>{home.user?'Create a bracket to start your first tournament.':'Sign in to save a bracket. Joining someone else’s? Open their invitation link.'}</p></div><button className="secondary" onClick={()=>router.push('/new')}>Make a bracket</button></div>}
+      {!!home?.brackets.some(b=>b.archived)&&<details className="archived-list"><summary>Archived ({home.brackets.filter(b=>b.archived).length})</summary>{savedList(home.brackets.filter(b=>b.archived))}</details>}
       {!!home?.joined.length&&<><div className="section-heading joined-heading"><h2>Brackets you’re playing in</h2></div>{savedList(home.joined,true)}</>}
       </section>
       <section className="starter-section"><div className="section-heading"><div><p className="eyebrow">Choose your game</p><h2>Bring a list. Or borrow ours.</h2></div><a className="text-button" href="/brackets">Browse public brackets</a></div><div className="starter-grid">
@@ -290,7 +302,9 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
         <div className="setup-grid">{bracket.order.map((id,i)=><div className="order-entry" key={id}><span className="seed-chip">{i+1}</span><span>{names[id]}</span><Picture entry={entryOf(id)} className="mini-picture"/><button className="move-button" aria-label={'Move '+names[id]+' up'} disabled={busy||i===0} onClick={()=>{const order=[...bracket.order];[order[i-1],order[i]]=[order[i],order[i-1]];void action('setup',{order});}}><ChevronUp size={19}/></button><button className="move-button" aria-label={'Move '+names[id]+' down'} disabled={busy||i===bracket.order.length-1} onClick={()=>{const order=[...bracket.order];[order[i+1],order[i]]=[order[i],order[i+1]];void action('setup',{order});}}><ChevronDown size={19}/></button></div>)}</div>
         {!edit&&<PicturesPanel entries={bracket.order.map(id=>entryOf(id)!)} busy={busy} act={extra=>action('pictures',extra)}/>}
         <section className="opening-preview"><div className="section-heading"><h2>Opening-round scorecards</h2><span className="secondary-text">{bracket.matches.filter(m=>m.bye).length?bracket.matches.filter(m=>m.bye).length+' opening-round byes':'An even field'}</span></div><div className="mini-grid">{bracket.matches.filter(m=>m.round===0).map(compactMatch)}</div></section>
+        <div className="danger-zone setup-danger"><DeleteBracket busy={busy} played={false} onDelete={deleteBracket}/></div>
       </>:<>
+        {bracket.archived&&<div className="archived-note"><span>{bracket.host?'You archived this bracket. It is off your list and the public gallery, but this link still works.':'The host has archived this bracket.'}</span>{bracket.host&&<button className="text-button" disabled={busy} onClick={()=>action('archive',{on:false})}>Restore it</button>}</div>}
         {champion?<section className="champion">{entryOf(bracket.matches.at(-1)!.winner)?.image?<Picture entry={entryOf(bracket.matches.at(-1)!.winner)} className="champion-picture"/>:<div className="champion-medal"><Trophy size={32}/></div>}<div><p className="eyebrow">The champion</p><h2>{champion}</h2><p>{bracket.recap||`${bracket.entries.length} contenders. One last entry standing.`}</p>
           <div className="toolbar champion-actions"><button className="primary" disabled={busy} onClick={()=>card('champion')}><Download size={16}/> Share the champion card</button><button className="secondary" disabled={busy} onClick={()=>card('bracket')}><LayoutGrid size={16}/> Bracket image</button><button className="secondary" onClick={share}><Share2 size={16}/> Share link</button></div></div></section>
         :<div className="tournament-progress"><span>{completed} of {total} matchups decided</span><progress value={completed} max={total} aria-label="Tournament progress"/><span>{bracket.entries.length-completed} contenders still in the running</span>{bracket.roundEnds&&<span className="deadline"><Clock size={15}/> This round closes in {timeLeft(bracket.roundEnds,now)}</span>}</div>}
@@ -298,12 +312,13 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
         {bracket.family&&<section className="family"><p className="eyebrow">Across every group that played this bracket</p><div className="family-row">{bracket.family.map(f=><span key={f.champion}><strong>{f.champion}</strong> won {f.wins} {f.wins===1?'time':'times'}</span>)}</div></section>}
         {bracket.original?.both&&<section className="compare"><div><p className="eyebrow">You against the original</p><h2>You matched on {bracket.original.same} of {bracket.original.both} matchups.</h2><p>{bracket.original.theirChampion?(bracket.original.sameChampion?`You both crowned ${bracket.original.theirChampion}.`:`They crowned ${bracket.original.theirChampion}.${champion?` You crowned ${champion}.`:''}`):'Their bracket is still being decided.'}</p></div><div className="toolbar"><a className="secondary" href={bracket.original.path}>See the original</a><button className="secondary" onClick={share}><Share2 size={16}/> Send yours back</button></div></section>}
 
-        {bracket.host&&bracket.status==='active'&&<details className="host-panel"><summary>Host controls</summary><div className="host-grid">
-          {group&&<label className="field">Close each round<select disabled={busy} value={bracket.roundHours||0} onChange={e=>action('settings',{roundHours:Number(e.target.value)})}>{roundLengths.map(r=><option key={r.hours} value={r.hours}>{r.label}</option>)}</select></label>}
+        {bracket.host&&<details className="host-panel"><summary>Host controls</summary><div className="host-grid">
+          {group&&bracket.status==='active'&&<label className="field">Close each round<select disabled={busy} value={bracket.roundHours||0} onChange={e=>action('settings',{roundHours:Number(e.target.value)})}>{roundLengths.map(r=><option key={r.hours} value={r.hours}>{r.label}</option>)}</select></label>}
           <label className="field">Who can find it?<select disabled={busy} value={bracket.visibility} onChange={e=>action('settings',{visibility:e.target.value})}><option value="unlisted">Unlisted: only people with the link</option><option value="public">Public: listed and findable on Google</option></select></label>
           <label className="checkbox"><input type="checkbox" disabled={busy} checked={!!bracket.hostNotify} onChange={e=>action('settings',{hostNotify:e.target.checked})}/><span>Email me when a round opens or a champion is crowned</span></label>
           {group&&liveRound!==undefined&&<button className="secondary" disabled={busy} onClick={()=>action('closeRound')}>Close {roundName(liveRound,rounds.length).toLowerCase()} now</button>}
-        </div>{group&&<p className="help">Closing a round counts the votes for every open matchup. A tie goes to the better seed.</p>}</details>}
+          <div className="danger-zone">{!bracket.archived&&<button type="button" className="text-button" disabled={busy} onClick={async()=>{if(await action('archive',{on:true}))say('Archived. It is off your list, and the link still works.');}}><Archive size={15}/> Archive</button>}<DeleteBracket busy={busy} played={true} onDelete={deleteBracket}/></div>
+        </div>{group&&bracket.status==='active'&&<p className="help">Closing a round counts the votes for every open matchup. A tie goes to the better seed.</p>}</details>}
 
         <div className="round-bar" aria-label="Tournament rounds">{rounds.map(value=>{
           const matches=bracket.matches.filter(m=>m.round===value),done=matches.every(m=>m.closed);

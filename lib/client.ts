@@ -1,3 +1,5 @@
+import { track as vercelTrack } from "@vercel/analytics";
+
 /** Browser helpers shared by the screens. */
 export async function api<T = { ok: true }>(body?: unknown, query = ""): Promise<T> {
   const response = await fetch("/api" + query, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
@@ -13,8 +15,9 @@ const session = (key: string, value?: string) => {
 export const referrer = (id?: string) => session("bn_ref", id);
 export const savedDraft = (value?: string) => session("bn_draft", value);
 
-/** Fire-and-forget product analytics. Never blocks or breaks the page. */
+/** Fire-and-forget product analytics, to our own events table and to Vercel Analytics. Never blocks or breaks the page. */
 export function track(name: string, id?: string | null, via?: string) {
+  try { vercelTrack(name, via ? { via } : undefined); } catch { /* analytics must never break the page */ }
   void fetch("/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "event", name, id, via, ref: referrer() }), keepalive: true }).catch(() => {});
 }
 

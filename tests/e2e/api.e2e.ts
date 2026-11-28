@@ -1,6 +1,6 @@
 /**
  * Drives a running app over HTTP, the way browsers do. Start it first with the memory store:
- *   BN_STORE=memory SESSION_SECRET=e2e BN_WIKI_API=http://localhost:3999 npm run dev
+ *   BN_STORE=memory SESSION_SECRET=e2e ADMIN_TOKEN=e2e BN_WIKI_API=http://localhost:3999 npm run dev
  *   npm run test:e2e
  * Wikipedia is played by a stand-in on port 3999, started by the pictures test.
  */
@@ -192,4 +192,63 @@ test('the host adds, swaps and removes Wikipedia pictures; nobody else can',asyn
   await host.post({action:'pictures',id,clear:true});
   assert.equal((await host.get('?id='+id)).entries.filter((e:Json)=>e.image).length,0);
  }finally{wikipedia.close();}
+});
+
+test('a host archives, restores and deletes their own bracket; nobody else can',async()=>{
+ const host=client('tidy@example.com'),sam=client();
+ const made=await host.post({action:'create',title:'Tidy up',entries,mode:'group',visibility:'public'});
+ const id=made.id;
+ await host.post({action:'start',id});await sam.post({action:'join',id,name:'Sam'});
+ assert.equal((await sam.post({action:'archive',id,on:true})).status,403);
+ assert.equal((await sam.post({action:'delete',id})).status,403);
+ assert.equal((await host.post({action:'archive',id,on:true})).status,200);
+ let view=await sam.get('?id='+id);
+ assert.equal(view.archived,true);assert.equal(view.visibility,'unlisted');assert.equal(view.participant.name,'Sam');
+ assert.equal((await host.get()).brackets.find((b:Json)=>b.id===id).archived,true);
+ assert.doesNotMatch(await (await fetch(BASE+'/sitemap.xml')).text(),new RegExp(made.path.slice(3)));
+ await host.post({action:'archive',id,on:false});
+ assert.equal((await host.get('?id='+id)).archived,false);
+ assert.equal((await host.post({action:'delete',id})).status,200);
+ assert.equal((await host.post({action:'delete',id})).status,404);
+ assert.equal((await host.get()).brackets.some((b:Json)=>b.id===id),false);
+ assert.equal((await fetch(BASE+'/api?id='+id)).status,404);
+});
+
+test('the admin page needs its token, then lists, moderates and deletes',async()=>{
+ const admin=(token:string|null,query='',body?:Json)=>fetch(BASE+'/api/admin'+query,{method:body?'POST':'GET',headers:{Origin:BASE,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+ assert.equal((await admin(null)).status,401);assert.equal((await admin('wrong')).status,401);
+ assert.equal((await admin(null,'',{action:'delete',id:'00000000-0000-4000-8000-000000000000'})).status,401);
+
+ const wikipedia=createServer((req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({query:{pages:{'1':{title:'Article',index:1,thumbnail:{source:'https://upload.wikimedia.org/a/b.jpg'}}}}}));}).listen(3999);
+ const host=client('moderated@example.com'),sam=client();
+ const {id}=await host.post({action:'create',title:'Needs a look',entries,mode:'group',visibility:'public'});
+ try{await host.post({action:'pictures',id});}finally{wikipedia.close();}
+ await host.post({action:'start',id});await sam.post({action:'join',id,name:'Sam'});
+ // A public bracket only takes comments that were checked, so comment before it would matter: unlisted here.
+ await host.post({action:'settings',id,visibility:'unlisted'});
+ await sam.post({action:'react',id,match:'0-0',kind:'tough',note:'Something rude'});
+ await host.post({action:'settings',id,visibility:'public'});
+
+ let overview=await (await admin('e2e')).json();
+ const row=overview.brackets.find((b:Json)=>b.id===id);
+ assert.deepEqual([row.owner,row.status,row.visibility,row.players,row.pictures,row.comments],['moderated@example.com','active','public',1,4,1]);
+ assert.deepEqual(overview.hosts.find((h:Json)=>h.owner==='moderated@example.com').brackets,1);
+ assert.ok(overview.week.create>=1&&overview.month.join>=1);
+
+ let detail=await (await admin('e2e','?id='+id)).json();
+ assert.equal(detail.pictures.length,4);
+ assert.deepEqual([detail.comments[0].name,detail.comments[0].note],['Sam','Something rude']);
+ assert.equal((await admin('e2e','',{action:'picture',id,entry:detail.pictures[0].entry})).status,200);
+ assert.equal((await admin('e2e','',{action:'comment',id,match:'0-0',participant:detail.comments[0].participant})).status,200);
+ assert.equal((await admin('e2e','',{action:'unlist',id})).status,200);
+ detail=await (await admin('e2e','?id='+id)).json();
+ assert.equal(detail.pictures.length,3);assert.equal(detail.comments.length,0);
+ assert.equal((await sam.get('?id='+id)).visibility,'unlisted');
+ assert.equal((await admin('e2e','',{action:'nope',id})).status,400);
+
+ assert.equal((await admin('e2e','',{action:'delete',id})).status,200);
+ overview=await (await admin('e2e')).json();
+ assert.equal(overview.brackets.some((b:Json)=>b.id===id),false);
+ assert.equal((await fetch(BASE+'/api?id='+id)).status,404);
+ assert.match(await (await fetch(BASE+'/admin')).text(),/noindex/);
 });
