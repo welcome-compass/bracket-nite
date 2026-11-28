@@ -11,7 +11,7 @@ async function post(url:string,body:unknown):Promise<string|null>{
   }catch{return 'Could not reach Bracket Nite. Check your connection.';}
 }
 
-/** Email, then the 6-digit code Supabase sends. New and returning hosts use the same door. */
+/** Email, then the 6-digit code Supabase sends. Hosts and players, new and returning, use the same door. */
 export function SignIn({onClose,onSignedIn}:{onClose:()=>void;onSignedIn:()=>void}){
   const [step,setStep]=useState<'email'|'code'>('email');
   const [email,setEmail]=useState(''),[code,setCode]=useState('');
@@ -32,7 +32,7 @@ export function SignIn({onClose,onSignedIn}:{onClose:()=>void;onSignedIn:()=>voi
     <div className="signin-card">
       <button className="signin-close" aria-label="Close" onClick={onClose}><X size={18}/></button>
       {step==='email'?<form onSubmit={send}>
-        <span className="eyebrow">HOST SIGN IN</span>
+        <span className="eyebrow">SIGN IN</span>
         <h2 id="signin-title">We&rsquo;ll email you a code.</h2>
         <p className="help">New or returning, same door. No password.</p>
         <label className="field">Email<input type="email" inputMode="email" autoComplete="email" autoFocus required placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)}/></label>

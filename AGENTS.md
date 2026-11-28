@@ -27,7 +27,8 @@ Database changes go in a new `supabase/migrations/<timestamp>_<name>.sql`, times
 Add short, durable facts about the app here as they come up.
 
 - The Data API is locked. Only the server touches the database, with the service role key. New tables get RLS forced on and grants for `service_role` only, like `tournaments`.
-- Hosts sign in with an emailed 6-digit code (Supabase Auth over custom SMTP). The app keeps its own signed `bn_host` cookie; hosts are not database users. Guests never sign in. They join a bracket with a nickname and a per-bracket cookie.
+- Hosts and players sign in with an emailed 6-digit code (Supabase Auth over custom SMTP). The app keeps its own signed `bn_host` cookie; they are not database users. Joining a vote requires sign-in; only players from before that rule are still recognised by a per-bracket cookie.
+- Starter lists live in `lib/starters.ts` and show on `/lists`. One drawn from a published ranking carries exactly one entry in `sources` (never a blend), holds only its top 16 or 32 in published order, and is credited on its card, the create page and the bracket (`basedOn`). Name them neutrally, never after the publication. Do not add lists of quoted dialogue or lyrics.
 - A bracket's structure and results are one `jsonb` row, written conditionally on `revision`. Players and their votes live in `participants` and `votes`, so voting never rewrites the bracket row. Vote counts are frozen onto a matchup when it closes.
 - All database access goes through `lib/store.ts`. `lib/engine.ts` is pure rules shared by server, browser and tests.
 - Gemini, Resend and cron are optional: every feature that needs a missing key hides itself or does nothing.

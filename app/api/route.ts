@@ -5,14 +5,13 @@ import {findPicture,findPictures} from '@/lib/wiki';
 import {announceProgress,hash,identify,pathOf,settle,slugFor,viewFor,roundCount,roundName} from '@/lib/brackets';
 import {REACTIONS,championOf,close,closeRound,currentRound,deadline,fail,generate,ready,recapOf,validateEntries,validatePicks,predictionsOpen,verdicts,type Tournament} from '@/lib/engine';
 import {DbError,isUuid,store,type Visibility} from '@/lib/store';
+import {drawnFrom} from '@/lib/starters';
 export const dynamic='force-dynamic';
 
 const ROUND_HOURS=[12,24,48,72,168];
 const CLIENT_EVENTS=['share','card','cta','ref_visit'];
-const token=()=>crypto.randomUUID()+crypto.randomUUID();
 function cookieSecret(req:Request,id:string){return req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('bn_'+id+'='))?.split('=').slice(1).join('=')||'';}
-function response(data:unknown,status=200,cookie?:string){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer',...(cookie?{'Set-Cookie':cookie}:{})}})}
-function cookie(id:string,value:string,req:Request){return `bn_${id}=${value}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=31536000${new URL(req.url).protocol==='https:'?'; Secure':''}`;}
+function response(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}})}
 /** A stable, anonymous handle for rate limits and analytics. Not reversible to an IP or an email. */
 async function actorOf(req:Request,account:string|null){return (await hash((account||req.headers.get('x-forwarded-for')?.split(',')[0].trim()||'unknown')+'|'+(process.env.SESSION_SECRET||''))).slice(0,24);}
 const hours=(value:unknown)=>ROUND_HOURS.includes(Number(value))?Number(value):null;
@@ -51,7 +50,7 @@ export async function POST(req:Request){try{
    if(original.status==='draft'&&source.owner!==account)return response({error:'This bracket is not ready to copy.'},403);
    const mode=body.mode==='group'?'group':'personal';
    t={title:(original.title.replace(/ · (my picks|our vote)$/,'')+(mode==='group'?' · our vote':' · my picks')).slice(0,100),mode,watch:original.watch,status:'draft',
-    entries:original.entries.map(e=>({...e,watched:false})),order:original.order,seeded:original.seeded,matches:[],source:source.id,root:original.root||source.id};
+    entries:original.entries.map(e=>({...e,watched:false})),order:original.order,seeded:original.seeded,matches:[],source:source.id,root:original.root||source.id,basedOn:original.basedOn};
   }else{
    const names=validateEntries(body.entries);
    if(typeof body.title!=='string'||!body.title.trim()||body.title.length>100)fail('Give your bracket a title of 1–100 characters.');
@@ -60,6 +59,7 @@ export async function POST(req:Request){try{
    const group=body.mode==='group';
    t={title:body.title.trim(),mode:body.mode,watch:!!body.watch,status:'draft',entries,order:entries.map(e=>e.id),matches:[],seeded:!!body.seeded,
     predictions:group&&!!body.predictions,roundHours:group?hours(body.roundHours):null};
+   t.basedOn=drawnFrom(body.starter,names);
    if(!t.seeded)for(let i=t.order.length-1;i>0;i--){const j=Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*(i+1));[t.order[i],t.order[j]]=[t.order[j],t.order[i]];}
    visibility=visibilityOf(body.visibility);if(visibility==='public')await requirePublicFit(t);
   }
@@ -77,7 +77,7 @@ export async function POST(req:Request){try{
   row=await settle(row);
   const t=row.data,id=row.id,host=account===row.owner,roundBefore=currentRound(t),statusBefore=t.status;
   const identity={account,secret:cookieSecret(req,id)};
-  let save=true,setCookie:string|undefined,result:Record<string,unknown>={ok:true};
+  let save=true,result:Record<string,unknown>={ok:true};
   if(['setup','start','close','closeRound','watched','settings','pictures','archive','delete'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
 
   if(body.action==='delete'){
@@ -90,7 +90,7 @@ export async function POST(req:Request){try{
    t.archived=!!body.on;if(t.archived)row.visibility='unlisted';
   }else if(body.action==='setup'){
    if(t.status!=='draft')fail('Entries are locked once play begins.');
-   if(body.entries){const names=validateEntries(body.entries);t.entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t.order=t.entries.map(e=>e.id);}
+   if(body.entries){const names=validateEntries(body.entries);t.entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t.order=t.entries.map(e=>e.id);t.basedOn=drawnFrom(t.basedOn,names);}
    if(body.order){if(!Array.isArray(body.order)||body.order.length!==t.entries.length||new Set(body.order).size!==t.entries.length||body.order.some((v:string)=>!t.entries.some(e=>e.id===v)))fail('Invalid entry arrangement.');t.order=body.order;}
    if(typeof body.seeded==='boolean')t.seeded=body.seeded;
    t.matches=generate(t.order,t.seeded);
@@ -131,10 +131,10 @@ export async function POST(req:Request){try{
    if(t.mode!=='group'||t.status!=='active')fail('This bracket is not accepting votes.');
    if(typeof body.name!=='string'||!body.name.trim()||body.name.length>40)fail('Use a nickname of 1–40 characters.');
    if(!await identify(row,identity)){
+    // One account, one seat. Players from before sign-in was required keep theirs through their cookie.
+    if(!account)return response({error:'Sign in with your email to join the vote.'},401);
     if(await s.participantCount(id)>=20000)fail('This bracket has reached its participant limit.');
-    const player={id:crypto.randomUUID(),name:body.name.trim(),notify:!!account&&!!body.notify};
-    if(account)await s.join(id,{...player,account});
-    else{const secret=token();await s.join(id,{...player,hash:await hash(secret)});setCookie=cookie(id,secret,req);}
+    await s.join(id,{id:crypto.randomUUID(),name:body.name.trim(),notify:!!body.notify,account});
     await s.log({name:'join',tournament:id,actor:await actorOf(req,account),ref});
    }
   }else if(body.action==='unreact'){
@@ -184,7 +184,7 @@ export async function POST(req:Request){try{
   if(!save||await s.save(row)){
    if(body.action==='close'||body.action==='closeRound')announceProgress(row,roundBefore);
    if(t.status!==statusBefore){const name=t.status==='complete'?'complete':'start',actor=await actorOf(req,account);after(()=>s.log({name,tournament:id,actor,ref:t.ref,meta:{mode:t.mode,entries:t.entries.length}}));}
-   return response(result,200,setCookie);
+   return response(result);
   }
  }
  return response({error:'Someone else just updated this bracket. Please try again.'},409);

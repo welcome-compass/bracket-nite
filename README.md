@@ -23,7 +23,7 @@ The app uses the modern scorecard design: navy mastheads, serif tournament and e
 
 Next.js on Vercel, with a Supabase Postgres database. A bracket's entries, matchups and results are one row in `tournaments` (a `jsonb` column, written conditionally on `revision`). Players live in `participants` and their votes in `votes`, so a vote is one small upsert and large brackets do not contend on the bracket row. Vote counts are frozen onto a matchup when it closes. `events` holds anonymous product analytics and rate-limit counters.
 
-Public responses never include another player's votes, and running totals stay hidden until a matchup closes. Signed-in players are identified by their account, so their votes follow them to any device. Guests who don't sign in are identified by a per-bracket HttpOnly cookie whose secret is hashed at rest; there are no rejoin links.
+Public responses never include another player's votes, and running totals stay hidden until a matchup closes. Joining a vote needs a sign-in, so each account gets one seat and its votes follow it to any device. Players who joined before that rule keep their seat through a per-bracket HttpOnly cookie whose secret is hashed at rest; there are no rejoin links.
 
 Hosts sign in with their email. Supabase Auth emails a 6-digit code and checks it; the app then sets its own signed, 180-day `bn_host` cookie. Hosts are not database users, and the browser never talks to Supabase.
 

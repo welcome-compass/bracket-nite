@@ -11,7 +11,7 @@ import {encodeSession} from '../../lib/session-token';
 
 const BASE=process.env.E2E_URL||'http://localhost:3000';
 type Json=Record<string,any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-/** One browser: a signed-in host, or a guest who collects the bracket cookie on joining. */
+/** One browser: signed in with an email, or a signed-out visitor who can only watch. */
 function client(email?:string){
  const jar=new Map<string,string>();
  if(email)jar.set('bn_host',encodeSession({email,exp:Date.now()+3600_000},process.env.SESSION_SECRET||'e2e'));
@@ -28,7 +28,7 @@ function client(email?:string){
 const entries=['Home Alone','Elf','Klaus','The Holiday'];
 
 test('a group bracket runs from create to champion, with predictions and private totals',async()=>{
- const host=client('host@example.com'),pat=client('pat@example.com'),sam=client(),lee=client();
+ const host=client('host@example.com'),pat=client('pat@example.com'),sam=client('sam@example.com'),lee=client('lee@example.com');
  assert.equal((await client().post({action:'create',title:'x',entries,mode:'group'})).status,401);
  const made=await host.post({action:'create',title:'Holiday movie cup',entries,mode:'group',seeded:true,predictions:true,visibility:'public'});
  assert.match(made.path,/^\/b\/holiday-movie-cup-[a-z0-9]{5}$/);
@@ -37,6 +37,8 @@ test('a group bracket runs from create to champion, with predictions and private
  assert.equal((await sam.post({action:'start',id})).status,403);
  assert.equal((await host.post({action:'start',id})).status,200);
 
+ const guest=await client().post({action:'join',id,name:'Guest'});
+ assert.equal(guest.status,401);assert.match(guest.error,/Sign in/);
  for(const [player,name] of [[pat,'Pat'],[sam,'Sam'],[lee,'Lee']] as const)assert.equal((await player.post({action:'join',id,name})).status,200);
  assert.equal((await client().post({action:'vote',id,match:'0-0',entry:'x'})).status,403);
  let view=await sam.get('?id='+slug);
@@ -115,7 +117,7 @@ test('requests from other sites and oversized or unknown actions are refused',as
 });
 
 test('players react and comment; comments wait for the result and the host can remove them',async()=>{
- const host=client('react@example.com'),sam=client(),lee=client();
+ const host=client('react@example.com'),sam=client('sam@example.com'),lee=client('lee@example.com');
  const {id}=await host.post({action:'create',title:'Reactions',entries,mode:'group',seeded:true});
  await host.post({action:'start',id});
  await sam.post({action:'join',id,name:'Sam'});await lee.post({action:'join',id,name:'Lee'});
@@ -195,7 +197,7 @@ test('the host adds, swaps and removes Wikipedia pictures; nobody else can',asyn
 });
 
 test('a host archives, restores and deletes their own bracket; nobody else can',async()=>{
- const host=client('tidy@example.com'),sam=client();
+ const host=client('tidy@example.com'),sam=client('sam@example.com');
  const made=await host.post({action:'create',title:'Tidy up',entries,mode:'group',visibility:'public'});
  const id=made.id;
  await host.post({action:'start',id});await sam.post({action:'join',id,name:'Sam'});
@@ -220,7 +222,7 @@ test('the admin page needs its token, then lists, moderates and deletes',async()
  assert.equal((await admin(null,'',{action:'delete',id:'00000000-0000-4000-8000-000000000000'})).status,401);
 
  const wikipedia=createServer((req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({query:{pages:{'1':{title:'Article',index:1,thumbnail:{source:'https://upload.wikimedia.org/a/b.jpg'}}}}}));}).listen(3999);
- const host=client('moderated@example.com'),sam=client();
+ const host=client('moderated@example.com'),sam=client('sam@example.com');
  const {id}=await host.post({action:'create',title:'Needs a look',entries,mode:'group',visibility:'public'});
  try{await host.post({action:'pictures',id});}finally{wikipedia.close();}
  await host.post({action:'start',id});await sam.post({action:'join',id,name:'Sam'});
@@ -251,4 +253,20 @@ test('the admin page needs its token, then lists, moderates and deletes',async()
  assert.equal(overview.brackets.some((b:Json)=>b.id===id),false);
  assert.equal((await fetch(BASE+'/api?id='+id)).status,404);
  assert.match(await (await fetch(BASE+'/admin')).text(),/noindex/);
+});
+
+test('a bracket from a sourced list carries its credit, which survives a copy and lapses when the field is replaced',async()=>{
+ const host=client('lists@example.com');
+ const page=await (await fetch(BASE+'/lists')).text();
+ assert.match(page,/The New York Times/);assert.match(page,/new\?starter=century-nyt&amp;size=32/);
+ const field=['Parasite','Mulholland Drive','There Will Be Blood','Moonlight'];
+ const made=await host.post({action:'create',title:'Century cup',entries:field,mode:'group',seeded:true,starter:'century-nyt'});
+ assert.equal((await host.get('?id='+made.id)).basedOn,'century-nyt');
+ const copy=await host.post({action:'copy',id:made.id,mode:'personal'});
+ assert.equal((await host.get('?id='+copy.id)).basedOn,'century-nyt');
+ // A house list, an unknown id, or a field that isn't the list earns no credit.
+ for(const starter of ['pizza-toppings','nope'])assert.equal((await host.get('?id='+(await host.post({action:'create',title:'x',entries:field,mode:'group',starter})).id)).basedOn,undefined);
+ assert.equal((await host.get('?id='+(await host.post({action:'create',title:'x',entries,mode:'group',starter:'century-nyt'})).id)).basedOn,undefined);
+ assert.equal((await host.post({action:'setup',id:made.id,entries})).status,200);
+ assert.equal((await host.get('?id='+made.id)).basedOn,undefined);
 });

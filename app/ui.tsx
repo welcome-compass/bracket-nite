@@ -9,7 +9,7 @@ import {Picture,PictureCredit,PicturesPanel} from '@/components/pictures';
 import {Reactions} from '@/components/reactions';
 import {Archive,Award,Check,CheckCircle2,ChevronDown,ChevronUp,Circle,Clock,Copy,Download,Eye,Film,Flag,Globe,LayoutGrid,List,LoaderCircle,Mail,Plus,Share2,Shuffle,Sparkles,Trash2,Trophy,Users,X} from 'lucide-react';
 import {api,referrer,savedDraft,shareImage,shareLink,timeLeft,track} from '@/lib/client';
-import {starters} from '@/lib/starters';
+import {featured,fieldOf,listed,sourcesOf,starters,type Source} from '@/lib/starters';
 import type {BracketView} from '@/lib/brackets';
 import type {Listed} from '@/lib/store';
 
@@ -23,7 +23,7 @@ const modeName=(mode:string)=>modes.find(m=>m.id===(mode==='host'?'personal':mod
 type Bracket=BracketView;
 type ViewMatch=Bracket['matches'][number];
 type Home={user:{name:string}|null;brackets:Listed[];joined:Listed[];ai:boolean};
-type Draft={title:string;entries:string;mode:string;watch:boolean;seeded:boolean;predictions:boolean;roundHours:number;visibility:string};
+type Draft={title:string;entries:string;mode:string;watch:boolean;seeded:boolean;predictions:boolean;roundHours:number;visibility:string;starter?:string};
 const blank:Draft={title:'',entries:'',mode:'group',watch:false,seeded:false,predictions:false,roundHours:0,visibility:'unlisted'};
 
 function shuffled<T,>(array:T[]) {
@@ -39,6 +39,11 @@ function roundName(round:number, numberOfRounds:number) {
   return round===0?'Opening round':'Round '+(round+1);
 }
 const votes=(n:number)=>`${n} ${n===1?'vote':'votes'}`;
+/** Credits the published rankings a starter list was drawn from. */
+function Credit({sources}:{sources:Source[]|null}){
+  if(!sources)return null;
+  return <p className="credit">Based on rankings from {sources.map((s,i)=><span key={s.url}>{i>0&&(i===sources.length-1?' and ':', ')}<a href={s.url} target="_blank" rel="noreferrer">{s.name}{s.list?', '+s.list:''}</a></span>)}. Bracket Nite is not affiliated with {sources.length>1?'them':'it'}.</p>;
+}
 
 /** Deleting asks twice, in place, because it cannot be undone. */
 function DeleteBracket({busy,played,onDelete}:{busy:boolean;played:boolean;onDelete:()=>void}){
@@ -57,7 +62,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
   const [focusId,setFocusId]=useState<string|null>(null), [edit,setEdit]=useState(false), [entryDraft,setEntryDraft]=useState('');
   const [signingIn,setSigningIn]=useState(false), [calling,setCalling]=useState(false), [reveal,setReveal]=useState<Revealed[]>([]);
   const [board,setBoard]=useState<{id:string;name:string;score:number}[]|null>(null), [now,setNow]=useState(()=>Date.now());
-  const loaded=useRef(false), seen=useRef<Bracket|null>(null), asked=useRef(false);
+  const joining=useRef(false), loaded=useRef(false), seen=useRef<Bracket|null>(null), asked=useRef(false);
   const noticeTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const count=draft.entries.split('\n').filter(s=>s.trim()).length;
   const patch=(change:Partial<Draft>)=>setDraft(current=>{const next={...current,...change};savedDraft(JSON.stringify(next));return next;});
@@ -94,7 +99,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
     if(view==='bracket')void load();
     if(view==='create'){
       const params=new URLSearchParams(location.search),starter=starters.find(s=>s.id===params.get('starter')),about=params.get('topic');
-      if(starter)setDraft({...blank,title:starter.title,entries:starter.entries.join('\n'),watch:starter.watch,seeded:true});
+      if(starter)setDraft({...blank,title:starter.title,entries:fieldOf(starter,Number(params.get('size'))).join('\n'),watch:starter.watch,seeded:true,starter:starter.id});
       else if(about){setTopic(about);setDraft(blank);}
       else{try{const saved=savedDraft();if(saved)setDraft({...blank,...JSON.parse(saved)});}catch{/* start blank */}}
     }
@@ -132,7 +137,10 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
   }
   function signedIn() {
     setSigningIn(false);
-    void loadHome();void load();
+    void loadHome();
+    // Someone who signed in from the join form takes their seat straight away.
+    if(joining.current&&bracket&&nick.trim()){joining.current=false;void action('join',{name:nick,notify:wantsEmail});}
+    else void load();
   }
   async function signOut() {
     await run(async()=>{
@@ -262,22 +270,23 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
       <div className="sample-scorecard" aria-label="Sample holiday movie scorecard"><div className="sample-bar"><span>Holiday movie cup</span><span>Quarterfinals</span></div><div className="sample-opponents"><div><span className="seed-chip">1</span><strong>Home<br/>Alone</strong><span className="sample-caption">The family classic</span></div><span className="sample-vs">vs.</span><div><span className="seed-chip">4</span><strong>Elf</strong><span className="sample-caption">The crowd favorite</span></div></div><div className="sample-bottom"><Trophy size={18}/><span>A champion is a few good debates away.</span></div></div></section>
 
       <section className="your-brackets"><div className="section-heading"><div><p className="eyebrow">Saved seats</p><h2>Your brackets</h2></div><span className="secondary-text">Pick up where you left off.</span></div>
-      {!home?<p className="secondary-text">{error?'Your brackets could not be loaded.':'Loading your brackets…'}</p>:home.brackets.some(b=>!b.archived)?savedList(home.brackets.filter(b=>!b.archived)):<div className="empty-state"><Flag size={27}/><div><h3>Your table is open.</h3><p>{home.user?'Create a bracket to start your first tournament.':'Sign in to save a bracket. Joining someone else’s? Open their invitation link.'}</p></div><button className="secondary" onClick={()=>router.push('/new')}>Make a bracket</button></div>}
+      {!home?<p className="secondary-text">{error?'Your brackets could not be loaded.':'Loading your brackets…'}</p>:home.brackets.some(b=>!b.archived)?savedList(home.brackets.filter(b=>!b.archived)):<div className="empty-state"><Flag size={27}/><div><h3>Your table is open.</h3><p>{home.user?'Create a bracket to start your first tournament.':'Sign in to save a bracket. Joining someone else’s? Open their invitation link and sign in there.'}</p></div><button className="secondary" onClick={()=>router.push('/new')}>Make a bracket</button></div>}
       {!!home?.brackets.some(b=>b.archived)&&<details className="archived-list"><summary>Archived ({home.brackets.filter(b=>b.archived).length})</summary>{savedList(home.brackets.filter(b=>b.archived))}</details>}
       {!!home?.joined.length&&<><div className="section-heading joined-heading"><h2>Brackets you’re playing in</h2></div>{savedList(home.joined,true)}</>}
       </section>
-      <section className="starter-section"><div className="section-heading"><div><p className="eyebrow">Choose your game</p><h2>Bring a list. Or borrow ours.</h2></div><a className="text-button" href="/brackets">Browse public brackets</a></div><div className="starter-grid">
-      {starters.map(starter=><button className="starter" key={starter.id} onClick={()=>router.push('/new?starter='+starter.id)}><div className="starter-head">{starter.watch?<Film size={23}/>:<Trophy size={23}/>}<span>{starter.entries.length} entries</span></div><h3>{starter.title}</h3><p>{starter.blurb}</p><span className="starter-action">Use this list</span></button>)}
+      <section className="starter-section"><div className="section-heading"><div><p className="eyebrow">Choose your game</p><h2>Bring a list. Or borrow ours.</h2></div><a className="text-button" href="/lists">See every list</a></div><div className="starter-grid">
+      {featured.map(id=>starters.find(s=>s.id===id)!).map(starter=><button className="starter" key={starter.id} onClick={()=>router.push('/new?starter='+starter.id)}><div className="starter-head">{starter.watch?<Film size={23}/>:<Trophy size={23}/>}<span>{fieldOf(starter).length} entries</span></div><h3>{starter.title}</h3><p>{starter.blurb}{starter.sources&&<span className="starter-sources">Ranked by {listed(starter.sources.map(s=>s.name))}.</span>}</p><span className="starter-action">Use this list</span></button>)}
       <button className="starter starter-blank" onClick={()=>{savedDraft('');router.push('/new');}}><div className="starter-head"><Plus size={23}/><span>2–64 entries</span></div><h3>A cup of your own</h3><p>Snacks, sports, or the greatest anything of all time.</p><span className="starter-action">Start from scratch</span></button>
       </div></section>
     </main>}
 
-    {view==='create'&&<main className="create-page"><button className="back" onClick={()=>router.push('/')}>Back to my brackets</button><p className="eyebrow">Set the table</p><h1>Build your bracket.</h1><p className="lead">Start with the contenders. We’ll help with the matchups.</p>
+    {view==='create'&&<main className="create-page"><button className="back" onClick={()=>router.push('/')}>Back to my brackets</button><p className="eyebrow">Set the table</p><h1>Build your bracket.</h1><p className="lead">Start with the contenders. We’ll help with the matchups. <a href="/lists">Or borrow a ready-made list.</a></p>
       <form onSubmit={event=>{event.preventDefault();void run(async()=>{const result=await api<{path:string}>({action:'create',...draft,entries:draft.entries.split('\n').map(s=>s.trim()).filter(Boolean),ref:referrer()});savedDraft('');router.push(result.path);});}}>
       {home?.ai&&<section className="form-panel ai-panel"><div className="panel-label"><Sparkles size={17}/> Start from a topic</div><div className="form-content"><div className="ai-row"><label className="field">What’s it about?<input value={topic} maxLength={120} placeholder="Best 90s sitcoms" onChange={e=>setTopic(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(topic.trim())void suggest({topic});}}}/></label><label className="field">Contenders<select value={size} onChange={e=>setSize(Number(e.target.value))}>{[4,8,16,32].map(n=><option key={n} value={n}>{n}</option>)}</select></label><button type="button" className="secondary" disabled={drafting||!topic.trim()} onClick={()=>suggest({topic})}>{drafting?<LoaderCircle className="spin" size={17}/>:<Sparkles size={17}/>} {draft.entries?'Draft again':'Draft the field'}</button></div><p className="help">We’ll suggest a ranked list. Edit anything before you start.</p></div></section>}
       <section className="form-panel"><div className="panel-label"><Flag size={17}/> The tournament</div><div className="form-content"><label className="field">Bracket name<input required maxLength={100} placeholder="The holiday movie cup" value={draft.title} onChange={e=>patch({title:e.target.value})}/></label>
         <fieldset><legend>How are we playing?</legend><div className="mode-options">{modes.map(item=><label key={item.id} className={'mode-option '+(draft.mode===item.id?'chosen':'')}><input type="radio" name="mode" value={item.id} checked={draft.mode===item.id} onChange={()=>patch({mode:item.id})}/><item.icon size={21}/><strong>{item.name}</strong><span>{item.sub}</span></label>)}</div></fieldset>
         <div className="field-top"><label htmlFor="entries">The contenders</label><span>{count} / 64 entries</span></div><p id="entries-help" className="help">One entry per line. Type them in or paste your whole list.</p><textarea id="entries" aria-describedby="entries-help" required rows={9} value={draft.entries} onChange={e=>patch({entries:e.target.value})} placeholder={'Home Alone\nElf\nThe Muppet Christmas Carol'}/>
+        <Credit sources={sourcesOf(draft.starter)}/>
         {home?.ai&&draft.entries.trim()&&<button type="button" className="text-button" disabled={drafting} onClick={()=>suggest({paste:draft.entries})}><Sparkles size={15}/> Tidy and rank this list</button>}
         <div className="options">
           <label className="checkbox"><input type="checkbox" checked={draft.seeded} onChange={e=>patch({seeded:e.target.checked})}/><span>Seed in list order <small>The top of the list is the favorite, so 1 meets the lowest seed and upsets get called out. Otherwise the draw is random.</small></span></label>
@@ -294,7 +303,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
     {view==='bracket'&&!bracket&&<main className="loading-page"><button className="back" onClick={()=>router.push('/')}>Back to my brackets</button>{!error&&<p className="lead">Loading your bracket…</p>}</main>}
     {view==='bracket'&&bracket&&<main className="tournament">
       <div className="tournament-top"><button className="back" onClick={()=>router.push('/')}>My brackets / {bracket.status==='draft'?'Setup':'Tournament'}</button>{bracket.status!=='draft'&&<div className="toolbar"><button className="primary" onClick={share}><Share2 size={16}/> {group&&bracket.status==='active'?'Invite voters':'Share'}</button><button className="secondary" disabled={busy} onClick={()=>copyBracket('personal')}><Copy size={16}/> Make my own picks</button></div>}</div>
-      <div className="tournament-heading"><div><p className="eyebrow">{bracket.mode==='personal'?'Your personal tournament':'The tournament table'}</p><h1>{bracket.title}</h1><div className="meta"><span>{bracket.entries.length} contenders</span><span>{modeName(bracket.mode)}</span>{group&&<span><Users size={15}/> {bracket.participantCount} joined</span>}{bracket.visibility==='public'&&<span><Globe size={15}/> Public</span>}<span className="identity-label">{bracket.host?'You’re the host':bracket.participant?'Playing as '+bracket.participant.name:'Spectator'}</span></div></div></div>
+      <div className="tournament-heading"><div><p className="eyebrow">{bracket.mode==='personal'?'Your personal tournament':'The tournament table'}</p><h1>{bracket.title}</h1><div className="meta"><span>{bracket.entries.length} contenders</span><span>{modeName(bracket.mode)}</span>{group&&<span><Users size={15}/> {bracket.participantCount} joined</span>}{bracket.visibility==='public'&&<span><Globe size={15}/> Public</span>}<span className="identity-label">{bracket.host?'You’re the host':bracket.participant?'Playing as '+bracket.participant.name:'Spectator'}</span></div><Credit sources={sourcesOf(bracket.basedOn)}/></div></div>
 
       {bracket.status==='draft'?<>
         <section className="setup-panel"><div><h2>Meet your matchups.</h2><p>{bracket.seeded?'Seeded in list order: the favorite meets the lowest seed. Move entries to change their seed, or shuffle for a random draw.':'Shuffle the field or move entries up and down. The lineup locks when you start.'}</p>{bracket.source&&<p>This copy starts fresh with the original opening matchups.</p>}</div><div className="toolbar"><button disabled={busy} className="secondary" onClick={()=>action('setup',{order:shuffled(bracket.order),seeded:false})}><Shuffle size={16}/> Shuffle</button><button className="secondary" disabled={busy} onClick={()=>{setEdit(!edit);setEntryDraft(bracket.entries.map(e=>e.name).join('\n'));}}>{edit?'Cancel editing':'Edit entries'}</button><button disabled={busy} className="primary" onClick={()=>action('start')}>{busy&&<LoaderCircle className="spin" size={17}/>} Start bracket</button></div></section>
@@ -325,7 +334,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
           return <button key={value} className={'round-button '+(round===value&&!overview?'current':'')} aria-pressed={round===value&&!overview} onClick={()=>chooseRound(value)}><span className="round-number">{done?<Check size={14}/>:value+1}</span><span>{roundName(value,rounds.length)}</span></button>;
         })}</div>
 
-        {group&&bracket.status==='active'&&!bracket.participant&&<form className="join-panel" onSubmit={event=>{event.preventDefault();void action('join',{name:nick,notify:wantsEmail});}}><div><h2>Take your seat.</h2><p>{home?.user?'Join with a nickname to vote. Your votes follow your account to any device.':'Join with a nickname to vote. No account needed, but your votes stay on this device unless you sign in first.'}</p>{home?.user&&<label className="checkbox join-email"><input type="checkbox" checked={wantsEmail} onChange={e=>setWantsEmail(e.target.checked)}/><span>Email me when a new round opens</span></label>}</div><label className="sr-only" htmlFor="nickname">Your nickname</label><input id="nickname" value={nick} maxLength={40} required placeholder="Your nickname" autoComplete="nickname" onChange={e=>setNick(e.target.value)}/><button disabled={busy} className="primary">Join the vote</button></form>}
+        {group&&bracket.status==='active'&&!bracket.participant&&<form className="join-panel" onSubmit={event=>{event.preventDefault();if(home?.user)void action('join',{name:nick,notify:wantsEmail});else{joining.current=true;setSigningIn(true);}}}><div><h2>Take your seat.</h2><p>{home?.user?'Pick a nickname to vote. Your votes follow your account to any device.':'Pick a nickname, then sign in with your email. We send a 6-digit code, no password, so everyone gets one vote.'}</p><label className="checkbox join-email"><input type="checkbox" checked={wantsEmail} onChange={e=>setWantsEmail(e.target.checked)}/><span>Email me when a new round opens</span></label></div><label className="sr-only" htmlFor="nickname">Your nickname</label><input id="nickname" value={nick} maxLength={40} required placeholder="Your nickname" autoComplete="nickname" onChange={e=>setNick(e.target.value)}/><button disabled={busy} className="primary">{home?.user?'Join the vote':'Sign in to vote'}</button></form>}
         {bracket.participant&&bracket.me&&bracket.status==='active'&&<div className="rejoin"><span><CheckCircle2 size={16}/> Playing as {bracket.participant.name}. {waiting?.length?`${waiting.length} ${waiting.length===1?'matchup needs':'matchups need'} your vote.`:'You’re all caught up.'}</span>{waiting&&waiting.length>0&&<button className="text-button" onClick={()=>{setRound(waiting[0].round);changeFocus(waiting[0].id);}}>Go to my next vote</button>}{bracket.me.account&&<label className="checkbox"><input type="checkbox" disabled={busy} checked={bracket.me.notify} onChange={e=>action('notify',{on:e.target.checked})}/><span><Mail size={14}/> Round emails</span></label>}</div>}
 
         {bracket.predictions&&group&&<section className="predictions"><div className="section-heading"><div><p className="eyebrow">Predictions</p><h2>{bracket.predictionsOpen?'Call the whole bracket.':'The prediction board'}</h2></div>{bracket.me?.score&&<span className="secondary-text">You: {bracket.me.score.score} points · {bracket.me.score.right} of {bracket.me.score.decided} right</span>}</div>
@@ -351,7 +360,7 @@ export default function App({view,slug}:{view:'home'|'create'|'bracket';slug?:st
       </>}
     </main>}
     {reveal.length>0&&<Reveal matches={reveal} names={names} onDone={()=>setReveal([])}/>}
-    {signingIn&&<SignIn onClose={()=>setSigningIn(false)} onSignedIn={signedIn}/>}
+    {signingIn&&<SignIn onClose={()=>{joining.current=false;setSigningIn(false);}} onSignedIn={signedIn}/>}
     <footer className="footer"><a href="/" onClick={event=>{event.preventDefault();router.push('/');}}>Bracket Nite</a><span>A few favorites. One champion.</span><a className="footer-note" href="/brackets">Browse public brackets</a></footer>
   </div>;
 }

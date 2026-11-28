@@ -16,6 +16,8 @@ export type Tournament={
  source?:string;root?:string;ref?:string;recap?:string;
  /** Put away by the host: off their list and the public gallery, but the link still works. */
  archived?:boolean;
+ /** The starter list this bracket began from, so its sources stay credited. */
+ basedOn?:string;
  /** The host gets round and champion emails unless they turn them off. */
  hostNotify?:boolean;
  /** Brackets from before votes moved to their own table. Read once by `upgrade`, then dropped. */
