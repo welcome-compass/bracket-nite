@@ -1,6 +1,6 @@
 import "server-only";
 
-/** Gemini over plain REST. Every feature that uses it is optional: without a key the app simply hides it. */
+/** Gemini over plain REST (the Interactions API). Every feature that uses it is optional: without a key the app simply hides it. */
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 export const aiReady = () => !!process.env.GEMINI_API_KEY;
 
@@ -11,18 +11,16 @@ async function ask<T>(prompt: string, schema: Schema, timeoutMs = 20_000): Promi
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    // The Interactions API, stateless: nothing is kept on Google's side between calls.
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseFormat: { text: { mimeType: "application/json", schema } } },
-      }),
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" },
+      body: JSON.stringify({ model: MODEL, input: prompt, store: false, response_format: { type: "text", mime_type: "application/json", schema } }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) { console.error("Gemini", response.status, (await response.text()).slice(0, 300)); return null; }
-    const body = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const raw = body.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+    const body = await response.json() as { steps?: { type?: string; content?: { type?: string; text?: string }[] }[] };
+    const raw = body.steps?.findLast(step => step.type === "model_output")?.content?.map(part => part.text || "").join("") || "";
     return JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as T;
   } catch (error) {
     console.error("Gemini", error);
