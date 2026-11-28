@@ -1,8 +1,8 @@
 import { points, type Counts, type Picks } from "@/lib/engine";
-import { columns, isUuid, type AdminBracket, type Event, type Participant, type Reactions, type Row, type Store } from "@/lib/store";
+import { columns, isUuid, listedAdmin, type AdminAction, type AdminBracket, type Event, type Participant, type Reactions, type Row, type Store } from "@/lib/store";
 
 type StoredParticipant = Participant & { tournament: string; hash: string | null; created: number };
-type Memory = { rows: Map<string, Row>; participants: StoredParticipant[]; votes: Map<string, string>; reactions?: Map<string, { kind: string; note: string | null }>; events: (Event & { at: number })[] };
+type Memory = { rows: Map<string, Row>; participants: StoredParticipant[]; votes: Map<string, string>; reactions?: Map<string, { kind: string; note: string | null }>; events: (Event & { at: number })[]; adminLog?: AdminAction[] };
 
 const clone = <T,>(value: T): T => structuredClone(value);
 const strip = ({ tournament: _t, hash: _h, created: _c, ...p }: StoredParticipant): Participant => { void _t; void _h; void _c; return p; };
@@ -129,6 +129,15 @@ export function memoryStore(): Store {
       const out: Record<string, number> = {};
       for (const e of m.events) if (e.at >= since.getTime()) out[e.name] = (out[e.name] || 0) + 1;
       return out;
+    },
+    async isAdmin(email) {
+      return listedAdmin(email);
+    },
+    async adminLog(entry) {
+      (m.adminLog ??= []).unshift({ ...entry, at: new Date().toISOString() });
+    },
+    async adminActions(limit) {
+      return (m.adminLog ?? []).slice(0, limit);
     },
     async countEvents(name, actor, since) {
       return m.events.filter(e => e.name === name && e.at >= since.getTime() && (!actor || e.actor === actor)).length;

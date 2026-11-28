@@ -1,6 +1,6 @@
 /**
  * Drives a running app over HTTP, the way browsers do. Start it first with the memory store:
- *   BN_STORE=memory SESSION_SECRET=e2e ADMIN_TOKEN=e2e BN_WIKI_API=http://localhost:3999 npm run dev
+ *   BN_STORE=memory SESSION_SECRET=e2e ADMIN_EMAILS=admin@example.com BN_WIKI_API=http://localhost:3999 npm run dev
  *   npm run test:e2e
  * Wikipedia is played by a stand-in on port 3999, started by the pictures test.
  */
@@ -216,10 +216,13 @@ test('a host archives, restores and deletes their own bracket; nobody else can',
  assert.equal((await fetch(BASE+'/api?id='+id)).status,404);
 });
 
-test('the admin page needs its token, then lists, moderates and deletes',async()=>{
- const admin=(token:string|null,query='',body?:Json)=>fetch(BASE+'/api/admin'+query,{method:body?'POST':'GET',headers:{Origin:BASE,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
- assert.equal((await admin(null)).status,401);assert.equal((await admin('wrong')).status,401);
- assert.equal((await admin(null,'',{action:'delete',id:'00000000-0000-4000-8000-000000000000'})).status,401);
+test('the admin page opens only for designated accounts, then lists, moderates, deletes and keeps a log',async()=>{
+ const as=(email:string|null)=>(_:unknown,query='',body?:Json)=>fetch(BASE+'/api/admin'+query,{method:body?'POST':'GET',headers:{Origin:BASE,'Content-Type':'application/json',...(email?{Cookie:'bn_host='+encodeSession({email,exp:Date.now()+3600_000},process.env.SESSION_SECRET||'e2e')}:{})},body:body?JSON.stringify(body):undefined});
+ const admin=as('admin@example.com'),gone={action:'delete',id:'00000000-0000-4000-8000-000000000000'};
+ assert.equal((await as(null)(0)).status,401);assert.equal((await as(null)(0,'',gone)).status,401);
+ // Signed in is not enough, and neither is the old bearer token.
+ assert.equal((await as('sam@example.com')(0)).status,403);assert.equal((await as('sam@example.com')(0,'',gone)).status,403);
+ assert.equal((await fetch(BASE+'/api/admin',{headers:{Authorization:'Bearer e2e'}})).status,401);
 
  const wikipedia=createServer((req,res)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({query:{pages:{'1':{title:'Article',index:1,thumbnail:{source:'https://upload.wikimedia.org/a/b.jpg'}}}}}));}).listen(3999);
  const host=client('moderated@example.com'),sam=client('sam@example.com');
@@ -231,27 +234,31 @@ test('the admin page needs its token, then lists, moderates and deletes',async()
  await sam.post({action:'react',id,match:'0-0',kind:'tough',note:'Something rude'});
  await host.post({action:'settings',id,visibility:'public'});
 
- let overview=await (await admin('e2e')).json();
+ let overview=await (await admin(0)).json();
  const row=overview.brackets.find((b:Json)=>b.id===id);
  assert.deepEqual([row.owner,row.status,row.visibility,row.players,row.pictures,row.comments],['moderated@example.com','active','public',1,4,1]);
  assert.deepEqual(overview.hosts.find((h:Json)=>h.owner==='moderated@example.com').brackets,1);
  assert.ok(overview.week.create>=1&&overview.month.join>=1);
 
- let detail=await (await admin('e2e','?id='+id)).json();
+ let detail=await (await admin(0,'?id='+id)).json();
  assert.equal(detail.pictures.length,4);
  assert.deepEqual([detail.comments[0].name,detail.comments[0].note],['Sam','Something rude']);
- assert.equal((await admin('e2e','',{action:'picture',id,entry:detail.pictures[0].entry})).status,200);
- assert.equal((await admin('e2e','',{action:'comment',id,match:'0-0',participant:detail.comments[0].participant})).status,200);
- assert.equal((await admin('e2e','',{action:'unlist',id})).status,200);
- detail=await (await admin('e2e','?id='+id)).json();
+ assert.equal((await admin(0,'',{action:'picture',id,entry:detail.pictures[0].entry})).status,200);
+ assert.equal((await admin(0,'',{action:'comment',id,match:'0-0',participant:detail.comments[0].participant})).status,200);
+ assert.equal((await admin(0,'',{action:'unlist',id})).status,200);
+ detail=await (await admin(0,'?id='+id)).json();
  assert.equal(detail.pictures.length,3);assert.equal(detail.comments.length,0);
  assert.equal((await sam.get('?id='+id)).visibility,'unlisted');
- assert.equal((await admin('e2e','',{action:'nope',id})).status,400);
+ assert.equal((await admin(0,'',{action:'nope',id})).status,400);
 
- assert.equal((await admin('e2e','',{action:'delete',id})).status,200);
- overview=await (await admin('e2e')).json();
+ assert.equal((await admin(0,'',{action:'delete',id})).status,200);
+ overview=await (await admin(0)).json();
  assert.equal(overview.brackets.some((b:Json)=>b.id===id),false);
  assert.equal((await fetch(BASE+'/api?id='+id)).status,404);
+ assert.equal(overview.admin,'admin@example.com');
+ assert.deepEqual(overview.log.filter((a:Json)=>a.tournament===id).map((a:Json)=>[a.admin,a.action,a.title,a.owner]).reverse(),
+  ['picture','comment','unlist','delete'].map(action=>['admin@example.com',action,'Needs a look','moderated@example.com']));
+ assert.deepEqual(overview.log.find((a:Json)=>a.tournament===id&&a.action==='comment').detail,{player:'Sam',comment:'Something rude'});
  assert.match(await (await fetch(BASE+'/admin')).text(),/noindex/);
 });
 

@@ -38,7 +38,7 @@ npm run dev
 ```
 
 - `npm test` runs the bracket engine and session tests.
-- `npm run test:e2e` drives a running app over HTTP. Start it with `BN_STORE=memory SESSION_SECRET=e2e ADMIN_TOKEN=e2e BN_WIKI_API=http://localhost:3999 npm run dev` first; the memory store needs no Supabase.
+- `npm run test:e2e` drives a running app over HTTP. Start it with `BN_STORE=memory SESSION_SECRET=e2e ADMIN_EMAILS=admin@example.com BN_WIKI_API=http://localhost:3999 npm run dev` first; the memory store needs no Supabase.
 - `npm run lint`
 - `npm run build` is the production build.
 
@@ -53,7 +53,7 @@ npm run dev
 | `GEMINI_API_KEY` | Server only | Optional. Turns on the Gemini features. `GEMINI_MODEL` overrides the model. |
 | `RESEND_API_KEY` | Server only | Optional. Turns on round and champion emails. `EMAIL_FROM` overrides the sender. |
 | `CRON_SECRET` | Server only | Lets Vercel Cron call `/api/cron`, which closes overdue rounds and sends reminders once a day. |
-| `ADMIN_TOKEN` | Server only, optional | Bearer token for the `/admin` page: clean up brackets, moderate pictures and comments, see hosts and activity. |
+| `ADMIN_EMAILS` | Server only, optional | Extra accounts allowed into `/admin`, comma-separated. Normally empty: admins are rows in the `admins` table, added in Supabase so addresses stay out of the repository. |
 
 ## Supabase
 

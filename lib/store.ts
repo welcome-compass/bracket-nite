@@ -10,6 +10,8 @@ export type Profile = { label: string; line: string };
 export type Participant = { id: string; name: string; account: string | null; notify: boolean; picks: Picks | null; profile: Profile | null };
 export type Listed = { id: string; slug: string | null; title: string; status: string; mode: string; entries: number; created: string; archived?: boolean };
 export type AdminBracket = { id: string; slug: string | null; owner: string; title: string; status: string; mode: string; visibility: Visibility; archived: boolean; entries: number; pictures: number; players: number; comments: number; created: string };
+/** One change made from /admin: who, what, when, and to which bracket. */
+export type AdminAction = { at: string; admin: string; action: string; tournament?: string | null; title?: string | null; owner?: string | null; detail?: Record<string, unknown> | null };
 export type AdminHost = { owner: string; brackets: number; players: number; latest: string };
 export type PublicBracket = { id: string; slug: string; title: string; status: string; champion: string | null; entries: number; players: number; plays: number; created: string };
 export type Reactions = { counts: Record<string, Record<string, number>>; notes: Record<string, { id: string; name: string; note: string }[]>; mine: Record<string, { kind: string; note: string | null }> };
@@ -47,6 +49,10 @@ export interface Store {
   adminBrackets(limit: number): Promise<AdminBracket[]>;
   adminHosts(limit: number): Promise<AdminHost[]>;
   eventCounts(since: Date): Promise<Record<string, number>>;
+  /** Admin accounts are rows in `admins`, or addresses in ADMIN_EMAILS. */
+  isAdmin(email: string): Promise<boolean>;
+  adminLog(entry: Omit<AdminAction, "at">): Promise<void>;
+  adminActions(limit: number): Promise<AdminAction[]>;
 }
 
 export class DbError extends Error {}
@@ -193,7 +199,21 @@ const supabaseStore: Store = {
     const rows = check(await db().rpc("bn_event_counts", { since: since.toISOString() })) as { name: string; total: number }[];
     return Object.fromEntries(rows.map(r => [r.name, Number(r.total)]));
   },
+  async isAdmin(email) {
+    if (listedAdmin(email)) return true;
+    return (check(await db().from("admins").select("email").eq("email", email.toLowerCase()).limit(1)) as unknown[]).length > 0;
+  },
+  async adminLog(entry) {
+    check(await db().from("admin_log").insert({ admin: entry.admin, action: entry.action, tournament_id: entry.tournament ?? null, title: entry.title ?? null, owner: entry.owner ?? null, detail: entry.detail ?? null }));
+  },
+  async adminActions(limit) {
+    const rows = check(await db().from("admin_log").select("at, admin, action, tournament_id, title, owner, detail").order("at", { ascending: false }).limit(limit)) as (AdminAction & { tournament_id: string | null })[];
+    return rows.map(({ tournament_id, ...r }) => ({ ...r, tournament: tournament_id }));
+  },
 };
+
+/** ADMIN_EMAILS is an optional comma-separated list, alongside the `admins` table. */
+export const listedAdmin = (email: string) => (process.env.ADMIN_EMAILS || "").toLowerCase().split(",").map(e => e.trim()).filter(Boolean).includes(email.toLowerCase());
 
 /** `BN_STORE=memory` runs the app without Supabase. Never in production. */
 export function store(): Store {
