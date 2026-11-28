@@ -7,7 +7,7 @@ export default defineConfig([
   ...nextTs,
   globalIgnores([".next/**", "next-env.d.ts"]),
   {
-    // The original app code is loosely typed and routes in-page with pushState.
+    // The main screen and API are loosely typed and use plain links beside router pushes.
     // Tighten these as the files are rewritten.
     files: ["app/ui.tsx", "app/api/route.ts"],
     rules: {

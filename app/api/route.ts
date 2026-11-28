@@ -1,56 +1,152 @@
+import {after} from 'next/server';
 import {readSession} from '@/lib/auth';
-import {db} from '@/lib/supabase';
-import {validateEntries,generate,close,vote,publicView,fail,type Tournament} from '@/lib/engine';
+import {aiReady,announce,captions,fitForPublic,tasteProfile} from '@/lib/ai';
+import {announceProgress,hash,identify,pathOf,settle,slugFor,viewFor,roundCount,roundName} from '@/lib/brackets';
+import {championOf,close,closeRound,currentRound,deadline,fail,generate,ready,recapOf,validateEntries,validatePicks,predictionsOpen,verdicts,type Tournament} from '@/lib/engine';
+import {DbError,isUuid,store,type Visibility} from '@/lib/store';
 export const dynamic='force-dynamic';
-type Row={id:string;owner:string;data:Tournament;revision:number};
-class DbError extends Error{}
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function getUser(){const s=await readSession();return s?{userId:s.email,email:s.email}:null;}
+
+const ROUND_HOURS=[12,24,48,72,168];
+const CLIENT_EVENTS=['share','card','cta','ref_visit'];
 const token=()=>crypto.randomUUID()+crypto.randomUUID();
-const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
-function session(req:Request,id:string){return req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('bn_'+id+'='))?.split('=').slice(1).join('=')||'';}
+function cookieSecret(req:Request,id:string){return req.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('bn_'+id+'='))?.split('=').slice(1).join('=')||'';}
 function response(data:unknown,status=200,cookie?:string){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer',...(cookie?{'Set-Cookie':cookie}:{})}})}
 function cookie(id:string,value:string,req:Request){return `bn_${id}=${value}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=31536000${new URL(req.url).protocol==='https:'?'; Secure':''}`;}
-async function load(id:string):Promise<Row|null>{if(!UUID.test(id))return null;const {data,error}=await db().from('tournaments').select('id,owner,data,revision').eq('id',id).maybeSingle<Row>();if(error)throw new DbError(error.message);return data;}
-// Signed-in players are found by their account on any device; guests by this device's cookie.
-async function identify(t:Tournament,account:string|null,secret:string){const ids=Object.keys(t.participants);if(account){const mine=ids.find(k=>t.participants[k].account===account);if(mine)return mine;}if(!secret)return null;const h=await hash(secret);return ids.find(k=>t.participants[k].hash===h)||null;}
+/** A stable, anonymous handle for rate limits and analytics. Not reversible to an IP or an email. */
+async function actorOf(req:Request,account:string|null){return (await hash((account||req.headers.get('x-forwarded-for')?.split(',')[0].trim()||'unknown')+'|'+(process.env.SESSION_SECRET||''))).slice(0,24);}
+const hours=(value:unknown)=>ROUND_HOURS.includes(Number(value))?Number(value):null;
+const visibilityOf=(value:unknown):Visibility=>value==='public'?'public':'unlisted';
+async function requirePublicFit(t:Tournament){if(!await fitForPublic(t.title,t.entries.map(e=>e.name)))fail('This bracket can’t be listed publicly, so it stays unlisted.');}
+
 export async function GET(req:Request){try{
- const user=await getUser();const id=new URL(req.url).searchParams.get('id');
- if(!id){let rows:{id:string;data:Tournament;created:string}[]=[];if(user){const {data,error}=await db().from('tournaments').select('id,data,created').eq('owner',user.userId).order('created',{ascending:false}).limit(100);if(error)throw new DbError(error.message);rows=data;}return response({user:user?{name:user.email}:null,brackets:rows.map(r=>{const t=r.data;return{id:r.id,title:t.title,status:t.status,mode:t.mode,count:t.entries.length,created:r.created};})});}
- const row=await load(id);if(!row)return response({error:'This bracket could not be found.'},404);const t=row.data;const host=user?.userId===row.owner;
- if(t.status==='draft'&&!host)return response({error:'The host is still setting up this bracket. Come back after it starts.'},403);
- const participant=await identify(t,user?.userId||null,session(req,id));return response({id,revision:row.revision,...publicView(t,host,participant)});
+ const account=(await readSession())?.email||null;const params=new URL(req.url).searchParams,id=params.get('id');
+ if(!id){
+  const [brackets,joined]=account?await Promise.all([store().owned(account),store().joined(account)]):[[],[]];
+  return response({user:account?{name:account}:null,brackets,joined,ai:aiReady()});
+ }
+ let row=await store().find(id);if(!row)return response({error:'This bracket could not be found.'},404);
+ if(row.data.status==='draft'&&account!==row.owner)return response({error:'The host is still setting up this bracket. Come back after it starts.'},403);
+ row=await settle(row);
+ if(params.has('board'))return response({board:row.data.predictions?await store().leaderboard(row.id,20):[]});
+ return response(await viewFor(row,{account,secret:cookieSecret(req,row.id)}));
  }catch(e){console.error(e);return response({error:'Could not load your bracket. Please try again.'},500)}}
+
 export async function POST(req:Request){try{
  if(req.headers.get('origin')!==new URL(req.url).origin)return response({error:'Please use this app to make changes.'},403);
  if(Number(req.headers.get('content-length')||0)>40000)return response({error:'Request is too large.'},413);
- const body=await req.json() as any;const user=await getUser();
- if(body.action==='create'||body.action==='copy'){
-  if(!user)return response({error:'Sign in with your email to create a bracket.'},401);
-  let t:Tournament;
-  if(body.action==='copy'){const source=await load(String(body.id));if(!source)return response({error:'Original bracket not found.'},404);const original=source.data;if(original.status==='draft'&&source.owner!==user.userId)return response({error:'This bracket is not ready to copy.'},403);t={...original,title:original.title+' · my picks',mode:'personal',status:'draft',matches:[],participants:{},votes:{},source:body.id,entries:original.entries.map(e=>({...e,watched:false}))};}
-  else {const names=validateEntries(body.entries);if(typeof body.title!=='string'||!body.title.trim()||body.title.length>100)fail('Give your bracket a title of 1–100 characters.');if(!['group','personal'].includes(body.mode))fail('Choose how you’re playing.');const entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t={title:body.title.trim(),mode:body.mode,watch:!!body.watch,status:'draft',entries,order:entries.map(e=>e.id),matches:[],participants:{},votes:{}};}
-  if(body.action==='create'){for(let i=t.order.length-1;i>0;i--){const j=Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*(i+1));[t.order[i],t.order[j]]=[t.order[j],t.order[i]];}}t.matches=generate(t.order);const id=crypto.randomUUID();const {error}=await db().from('tournaments').insert({id,owner:user.userId,data:t,revision:0});if(error)throw new DbError(error.message);return response({id});
+ const body=await req.json() as any;const account=(await readSession())?.email||null;const s=store();
+ const ref=typeof body.ref==='string'&&isUuid(body.ref)?body.ref:null;
+
+ if(body.action==='event'){
+  if(CLIENT_EVENTS.includes(body.name))await s.log({name:body.name,tournament:isUuid(String(body.id))?body.id:null,actor:await actorOf(req,account),ref,meta:typeof body.via==='string'?{via:body.via.slice(0,20)}:undefined});
+  return response({ok:true});
  }
- const id=String(body.id||'');
+
+ if(body.action==='create'||body.action==='copy'){
+  if(!account)return response({error:'Sign in with your email to create a bracket.'},401);
+  let t:Tournament,visibility:Visibility='unlisted';
+  if(body.action==='copy'){
+   const source=await s.find(String(body.id));if(!source)return response({error:'Original bracket not found.'},404);const original=source.data;
+   if(original.status==='draft'&&source.owner!==account)return response({error:'This bracket is not ready to copy.'},403);
+   const mode=body.mode==='group'?'group':'personal';
+   t={title:(original.title.replace(/ · (my picks|our vote)$/,'')+(mode==='group'?' · our vote':' · my picks')).slice(0,100),mode,watch:original.watch,status:'draft',
+    entries:original.entries.map(e=>({...e,watched:false})),order:original.order,seeded:original.seeded,matches:[],source:source.id,root:original.root||source.id};
+  }else{
+   const names=validateEntries(body.entries);
+   if(typeof body.title!=='string'||!body.title.trim()||body.title.length>100)fail('Give your bracket a title of 1–100 characters.');
+   if(!['group','personal'].includes(body.mode))fail('Choose how you’re playing.');
+   const entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));
+   const group=body.mode==='group';
+   t={title:body.title.trim(),mode:body.mode,watch:!!body.watch,status:'draft',entries,order:entries.map(e=>e.id),matches:[],seeded:!!body.seeded,
+    predictions:group&&!!body.predictions,roundHours:group?hours(body.roundHours):null};
+   if(!t.seeded)for(let i=t.order.length-1;i>0;i--){const j=Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*(i+1));[t.order[i],t.order[j]]=[t.order[j],t.order[i]];}
+   visibility=visibilityOf(body.visibility);if(visibility==='public')await requirePublicFit(t);
+  }
+  if(ref)t.ref=ref;
+  t.matches=generate(t.order,t.seeded);
+  const row={id:crypto.randomUUID(),owner:account,data:t,slug:slugFor(t.title),visibility};
+  await s.insert(row);
+  await s.log({name:body.action,tournament:row.id,actor:await actorOf(req,account),ref:ref||t.source,meta:{mode:t.mode,entries:t.entries.length}});
+  return response({id:row.id,path:pathOf(row)});
+ }
+
+ const key=String(body.id||'');
  for(let attempt=0;attempt<5;attempt++){
- const row=await load(id);if(!row)return response({error:'Bracket not found.'},404);const t=row.data;const host=user?.userId===row.owner;let participant=await identify(t,user?.userId||null,session(req,id));let setCookie:string|undefined;
- const hostActions=['setup','start','close','watched'];if(hostActions.includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
- if(body.action==='setup'){
-  if(t.status!=='draft')fail('Entries are locked once play begins.');
-  if(body.entries){const names=validateEntries(body.entries);t.entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t.order=t.entries.map(e=>e.id);}
-  if(body.order){if(!Array.isArray(body.order)||body.order.length!==t.entries.length||new Set(body.order).size!==t.entries.length||body.order.some((v:string)=>!t.entries.some(e=>e.id===v)))fail('Invalid entry arrangement.');t.order=body.order;}
-  t.matches=generate(t.order);
- }else if(body.action==='start'){if(t.status!=='draft')fail('This bracket has already started.');t.status='active';
- }else if(body.action==='watched'){if(!t.watch)fail('Watched marks are disabled.');const entry=t.entries.find(e=>e.id===body.entry);if(!entry)fail('Entry not found.');entry.watched=!!body.watched;
- }else if(body.action==='close'){if(t.status!=='active')fail('This bracket is not active.');close(t,String(body.match),body.winner);
- }else if(body.action==='join'){
-  if(t.mode!=='group'||t.status!=='active')fail('This bracket is not accepting votes.');if(typeof body.name!=='string'||!body.name.trim()||body.name.length>40)fail('Use a nickname of 1–40 characters.');
-  if(!participant){if(Object.keys(t.participants).length>=500)fail('This bracket has reached its participant limit.');participant=crypto.randomUUID();if(user)t.participants[participant]={name:body.name.trim(),account:user.userId};else{const secret=token();t.participants[participant]={name:body.name.trim(),hash:await hash(secret)};setCookie=cookie(id,secret,req);}}
- }else if(body.action==='vote'){if(!participant)return response({error:'Join with a nickname first.'},403);vote(t,String(body.match),participant,String(body.entry));
- }else fail('Unknown action.');
- const {data:updated,error}=await db().from('tournaments').update({data:t,revision:row.revision+1}).eq('id',id).eq('revision',row.revision).select('id');if(error)throw new DbError(error.message);
- if(updated.length)return response({ok:true},200,setCookie);
+  let row=await s.find(key);if(!row)return response({error:'Bracket not found.'},404);
+  row=await settle(row);
+  const t=row.data,id=row.id,host=account===row.owner,roundBefore=currentRound(t),statusBefore=t.status;
+  const identity={account,secret:cookieSecret(req,id)};
+  let save=true,setCookie:string|undefined,result:Record<string,unknown>={ok:true};
+  if(['setup','start','close','closeRound','watched','settings'].includes(body.action)&&!host)return response({error:'Only the host can do that.'},403);
+
+  if(body.action==='setup'){
+   if(t.status!=='draft')fail('Entries are locked once play begins.');
+   if(body.entries){const names=validateEntries(body.entries);t.entries=names.map(name=>({id:crypto.randomUUID(),name,watched:false}));t.order=t.entries.map(e=>e.id);}
+   if(body.order){if(!Array.isArray(body.order)||body.order.length!==t.entries.length||new Set(body.order).size!==t.entries.length||body.order.some((v:string)=>!t.entries.some(e=>e.id===v)))fail('Invalid entry arrangement.');t.order=body.order;}
+   if(typeof body.seeded==='boolean')t.seeded=body.seeded;
+   t.matches=generate(t.order,t.seeded);
+  }else if(body.action==='start'){
+   if(t.status!=='draft')fail('This bracket has already started.');
+   t.status='active';if(t.roundHours)t.roundEnds=deadline(t.roundHours);
+   const tags=await captions(t.title,t.entries.map(({id,name})=>({id,name})));for(const e of t.entries)if(tags[e.id])e.tag=tags[e.id];
+  }else if(body.action==='settings'){
+   if('visibility' in body){row.visibility=visibilityOf(body.visibility);if(row.visibility==='public')await requirePublicFit(t);}
+   if('hostNotify' in body)t.hostNotify=!!body.hostNotify;
+   if('roundHours' in body&&t.mode==='group'&&t.status!=='complete'){t.roundHours=hours(body.roundHours);t.roundEnds=t.roundHours&&t.status==='active'?deadline(t.roundHours):null;}
+  }else if(body.action==='watched'){
+   if(!t.watch)fail('Watched marks are disabled.');const entry=t.entries.find(e=>e.id===body.entry);if(!entry)fail('Entry not found.');entry.watched=!!body.watched;
+  }else if(body.action==='close'){
+   const match=String(body.match);
+   close(t,match,body.winner,t.mode==='group'?(await s.tally(id,[match]))[match]:undefined);
+  }else if(body.action==='closeRound'){
+   if(t.mode!=='group')fail('Only group brackets close a round at once.');
+   closeRound(t,await s.tally(id,t.matches.filter(m=>m.round===roundBefore&&ready(m)).map(m=>m.id)));
+  }else if(body.action==='join'){
+   save=false;
+   if(t.mode!=='group'||t.status!=='active')fail('This bracket is not accepting votes.');
+   if(typeof body.name!=='string'||!body.name.trim()||body.name.length>40)fail('Use a nickname of 1–40 characters.');
+   if(!await identify(row,identity)){
+    if(await s.participantCount(id)>=20000)fail('This bracket has reached its participant limit.');
+    const player={id:crypto.randomUUID(),name:body.name.trim(),notify:!!account&&!!body.notify};
+    if(account)await s.join(id,{...player,account});
+    else{const secret=token();await s.join(id,{...player,hash:await hash(secret)});setCookie=cookie(id,secret,req);}
+    await s.log({name:'join',tournament:id,actor:await actorOf(req,account),ref});
+   }
+  }else if(['vote','predict','notify','profile'].includes(body.action)){
+   save=false;
+   const me=await identify(row,identity);if(!me)return response({error:'Join with a nickname first.'},403);
+   if(body.action==='vote'){
+    const m=t.matches.find(x=>x.id===String(body.match));
+    if(t.status!=='active'||t.mode!=='group'||!m||!ready(m)||![m.a,m.b].includes(body.entry))fail('Voting is closed or this entry is not in the matchup.');
+    await s.vote(id,m.id,me.id,String(body.entry));
+   }else if(body.action==='predict'){
+    if(!predictionsOpen(t))fail('Predictions are closed for this bracket.');
+    await s.patchParticipant(me.id,{picks:validatePicks(t,body.picks)});
+   }else if(body.action==='notify'){
+    if(!me.account)fail('Sign in to get round emails.');
+    await s.patchParticipant(me.id,{notify:!!body.on});
+   }else{
+    if(me.profile)return response({ok:true,profile:me.profile});
+    const mine=await s.votesOf(id,me.id),recap=recapOf(t,mine);
+    if(recap.voted<3)fail('Vote in a few more matchups first.');
+    const name=(entry:string|null)=>t.entries.find(e=>e.id===entry)?.name;
+    const profile=await tasteProfile({bracket:t.title,agreedWithGroup:`${recap.withGroup} of ${recap.voted}`,picks:t.matches.filter(m=>mine[m.id]&&m.closed).map(m=>({picked:name(mine[m.id]),over:name(mine[m.id]===m.a?m.b:m.a),groupChose:name(m.winner)}))});
+    if(!profile)fail('The taste profile is not available right now.');
+    await s.patchParticipant(me.id,{profile});result={ok:true,profile};
+   }
+  }else if(body.action==='recap'){
+   if(t.status!=='complete'||t.recap||!aiReady())return response({ok:true,recap:t.recap||null});
+   const name=(entry:string|null)=>t.entries.find(e=>e.id===entry)?.name;
+   const text=await announce({title:t.title,contenders:t.entries.length,champion:championOf(t)?.name,results:t.matches.filter(m=>m.closed&&!m.bye).map(m=>({round:roundName(m.round,roundCount(t)),winner:name(m.winner),loser:name(m.winner===m.a?m.b:m.a),votes:m.counts?`${m.counts[m.winner!]}-${m.counts[m.winner===m.a?m.b!:m.a!]}`:undefined,notes:verdicts(t,m)}))});
+   if(!text)return response({ok:true,recap:null});
+   t.recap=text;result={ok:true,recap:text};
+  }else fail('Unknown action.');
+
+  if(!save||await s.save(row)){
+   if(body.action==='close'||body.action==='closeRound')announceProgress(row,roundBefore);
+   if(t.status!==statusBefore){const name=t.status==='complete'?'complete':'start',actor=await actorOf(req,account);after(()=>s.log({name,tournament:id,actor,ref:t.ref,meta:{mode:t.mode,entries:t.entries.length}}));}
+   return response(result,200,setCookie);
+  }
  }
  return response({error:'Someone else just updated this bracket. Please try again.'},409);
  }catch(e){const message=e instanceof Error?e.message:'Unable to save.';if(e instanceof DbError||/is not set/.test(message)){console.error(e);return response({error:'Unable to save. Please try again.'},500);}return response({error:message},400)}}

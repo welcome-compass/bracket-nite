@@ -14,7 +14,7 @@ This rule governs every other rule here. Leave the repo cleaner than you found i
 Commit and push directly to `main`. No branches or pull requests.
 
 1. `git pull --rebase origin main`
-2. Run `npm run lint` and `npm test`. Fix anything that fails.
+2. Run `npm run lint` and `npm test`. Fix anything that fails. For changes to the API or pages, also run the end-to-end tests: start `BN_STORE=memory SESSION_SECRET=e2e npm run dev`, then `SESSION_SECRET=e2e npm run test:e2e`.
 3. Commit with a short, clear message.
 4. `git push origin main`
 
@@ -28,7 +28,10 @@ Add short, durable facts about the app here as they come up.
 
 - The Data API is locked. Only the server touches the database, with the service role key. New tables get RLS forced on and grants for `service_role` only, like `tournaments`.
 - Hosts sign in with an emailed 6-digit code (Supabase Auth over custom SMTP). The app keeps its own signed `bn_host` cookie; hosts are not database users. Guests never sign in. They join a bracket with a nickname and a per-bracket cookie.
-- A whole tournament is one `jsonb` row. Writes are conditional on `revision`, so concurrent votes retry instead of overwriting each other.
+- A bracket's structure and results are one `jsonb` row, written conditionally on `revision`. Players and their votes live in `participants` and `votes`, so voting never rewrites the bracket row. Vote counts are frozen onto a matchup when it closes.
+- All database access goes through `lib/store.ts`. `lib/engine.ts` is pure rules shared by server, browser and tests.
+- Gemini, Resend and cron are optional: every feature that needs a missing key hides itself or does nothing.
+- Brackets are unlisted unless the host chooses Public. Only public ones are indexed, listed at `/brackets` and in the sitemap.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
